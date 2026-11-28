@@ -26,6 +26,16 @@ component WindowButton {
 export component WindowControls inherits HorizontalLayout {
     in property <bool> narrow;
     in property <bool> can-maximize: true;
+    if Shell.can-pin: pin := WindowButton {
+        label: T.s(Shell.pinned ? "Stop keeping on top" : "Keep on top of the game");
+        w: narrow ? 40px : 46px;
+        clicked => { Shell.window-action("pin"); }
+        Path {
+            width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12;
+            commands: "M4 1h4M5 1v4L3 7h6L7 5V1M6 7v4";
+            stroke: Shell.pinned ? Theme.accent : pin.ink; stroke-width: 1.2px; fill: transparent;
+        }
+    }
     min := WindowButton {
         label: T.s("Minimize");
         w: narrow ? 40px : 46px;

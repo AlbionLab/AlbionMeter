@@ -212,6 +212,9 @@ fn albionlab_connect_once_name_editing_and_disconnect() {
 
     let ui = start("meter-damage", Language::En);
     let lab = ui.app.global::<LabState>();
+    // A live session's name, visibility and privacy stay folded until asked for, leaving the room to the table.
+    assert!(ui.all("Session name").is_empty());
+    ui.click("Session options");
     let field = ui.find("Session name");
     assert_eq!(field.accessible_placeholder_text().as_deref(), Some("Tumbleweed Hollow · Solo Dungeon"));
     ui.click_element(&field);

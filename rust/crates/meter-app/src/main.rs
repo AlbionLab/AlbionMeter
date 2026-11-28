@@ -196,7 +196,10 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
     let shell = app.global::<Shell>();
-    shell.set_journal_enabled(options.journal || options.view.as_deref() == Some("journal"));
+    // The dungeon journal is a tab of the meter: the runs it records are browsable without a command-line flag.
+    shell.set_journal_enabled(true);
+    let _ = options.journal;
+    shell.set_can_pin(desktop::can_pin());
     if let Some(view) = &options.view {
         shell.set_view(view.as_str().into());
     }
@@ -264,6 +267,15 @@ fn main() -> Result<(), slint::PlatformError> {
 
     if let Some(dir) = options.screenshots {
         screenshots::schedule(&app, dir);
+    }
+    // The saved "keep on top" applies once the window exists (the winit window is created when the app shows it).
+    if real && desktop::can_pin() && desktop::pinned() {
+        let weak = Rc::downgrade(&controller);
+        slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
+            if let Some(controller) = weak.upgrade() {
+                controller.borrow().set_pinned(true);
+            }
+        });
     }
     if let Err(error) = app.run() {
         fall_back(&renderer, &error);

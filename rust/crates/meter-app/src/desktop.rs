@@ -54,6 +54,22 @@ pub fn language() -> Language {
     }
 }
 
+/// Whether the window stays above the others, as saved in settings.json.
+pub fn pinned() -> bool {
+    config_dir().map(|dir| read_json(&dir.join("settings.json"))).and_then(|settings| settings.get("pinned").and_then(|value| value.as_bool())).unwrap_or(false)
+}
+
+pub fn save_pinned(pinned: bool) {
+    if let Some(dir) = config_dir() {
+        write_json(&dir.join("settings.json"), serde_json::Map::from_iter([("pinned".into(), pinned.into())]));
+    }
+}
+
+/// Wayland gives an app no way to keep its window above others (the compositor decides), so the option is not offered.
+pub fn can_pin() -> bool {
+    !(cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty()))
+}
+
 pub fn save_language(language: Language) {
     if let Some(dir) = config_dir() {
         write_json(&dir.join("settings.json"), serde_json::Map::from_iter([("language".into(), language.code().into())]));

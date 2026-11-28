@@ -915,6 +915,7 @@ impl Controller {
             capture.set_granting(self.granting);
             capture.set_frames(precise(language, report.map_or(0.0, |report| report.frames as f64)).into());
             capture.set_transport(precise(language, report.map_or(0.0, |report| report.transport_messages as f64)).into());
+            capture.set_game_messages(report.map_or(0, |report| report.transport_messages.min(i32::MAX as u64) as i32));
             capture.set_traffic(report.map_or("—".into(), |report| megabytes(report.bytes)).into());
             capture.set_drops(status.and_then(|status| status.adapter_dropped).map_or("—".into(), |dropped| precise(language, dropped as f64)).into());
             capture.set_library(status.and_then(|status| status.library.clone()).or_else(|| devices.and_then(|devices| devices.library.clone())).unwrap_or_default().into());
@@ -1011,6 +1012,11 @@ impl Controller {
         let Some(app) = self.app.upgrade() else { return };
         let window = app.window();
         match action {
+            "pin" => {
+                let pinned = !app.global::<Shell>().get_pinned();
+                self.set_pinned(pinned);
+                crate::desktop::save_pinned(pinned);
+            }
             "minimize" => window.set_minimized(true),
             "maximize" => window.set_maximized(!window.is_maximized()),
             "close" => {
@@ -1057,6 +1063,16 @@ impl Controller {
                 saved.maximized = true;
                 desktop::save_placement(&saved);
             }
+        });
+    }
+
+    /// Keeps the window above the others (the game) or lets it go back to the normal order.
+    pub fn set_pinned(&self, pinned: bool) {
+        use slint::winit_030::WinitWindowAccessor;
+        use slint::winit_030::winit::window::WindowLevel;
+        self.with_app(|app| {
+            app.global::<Shell>().set_pinned(pinned);
+            app.window().with_winit_window(|winit| winit.set_window_level(if pinned { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }));
         });
     }
 

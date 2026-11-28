@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { T } from "i18n.slint";
-import { Shell, MeterState, LabState, BarRow } from "state.slint";
+import { Shell, MeterState, LabState, BarRow, CaptureState } from "state.slint";
 import { CopyButton } from "copy.slint";
 import { Button, LinkButton, Segmented, SegButton, Select, Check, Panel, PanelHeading, TextField, Eyebrow, Banner } from "widgets.slint";
 
@@ -56,7 +56,7 @@ component Controls inherits Panel {
             Eyebrow { text: T.s("Current session").to-uppercase(); }
             HorizontalLayout {
                 spacing: 10px;
-                Text { text: T.s("Encounter"); color: Theme.muted; font-size: 12px; vertical-alignment: bottom; }
+                Text { text: T.s("Duration"); color: Theme.muted; font-size: 12px; vertical-alignment: bottom; }
                 Text { text: MeterState.clock; color: Theme.text; font-family: Theme.mono; font-size: 26px; font-weight: 700; vertical-alignment: bottom; }
             }
         }
@@ -69,7 +69,7 @@ component Controls inherits Panel {
                 alignment: end;
                 HorizontalLayout {
                     spacing: 8px;
-                    if status == "running": Button { text: T.s("Pause"); icon: Icons.pause; variant: "hold"; min-w: 116px; enabled: MeterState.can-control; clicked => { MeterState.control("pause"); } }
+                    if status == "running": Button { text: T.s("Pause"); icon: Icons.pause; min-w: 116px; enabled: MeterState.can-control; clicked => { MeterState.control("pause"); } }
                     if status == "paused": Button { text: T.s("Resume"); icon: Icons.play; variant: "go"; min-w: 116px; enabled: MeterState.can-control; clicked => { MeterState.control("resume"); } }
                     if !open: Button { text: T.s("Play"); icon: Icons.play; variant: "go"; min-w: 116px; enabled: MeterState.can-control; clicked => { MeterState.control("play"); } }
                 }
@@ -335,12 +335,14 @@ component AlbionLabCard inherits Panel {
             LabTitle { }
             if LabState.connected && session: LabSession { horizontal-stretch: 1; }
             if !(LabState.connected && session): Rectangle { horizontal-stretch: 1; }
+            if LabState.connected && session: Button { y: (parent.height - self.height) / 2; h: 34px; text: T.s(LabState.expanded ? "Hide options" : "Session options"); icon: Icons.chevron; variant: "ghost"; clicked => { LabState.expanded = !LabState.expanded; } }
             if LabState.has-account: LabAccount { }
         }
         if LabState.loaded && !wide && LabState.connected && session: HorizontalLayout {
             spacing: 14px;
             LabTitle { }
             Rectangle { horizontal-stretch: 1; }
+            if LabState.connected && session: Button { y: (parent.height - self.height) / 2; h: 34px; text: T.s(LabState.expanded ? "Hide options" : "Session options"); icon: Icons.chevron; variant: "ghost"; clicked => { LabState.expanded = !LabState.expanded; } }
             if LabState.has-account: LabAccount { }
         }
         if LabState.loaded && !wide && LabState.connected && session: LabSession { }
@@ -388,7 +390,8 @@ component AlbionLabCard inherits Panel {
                 Rectangle { horizontal-stretch: 1; }
             }
             if LabState.session-error != "": Text { text: LabState.session-error; color: #f3a294; font-size: 13px; wrap: word-wrap; }
-            HorizontalLayout {
+            // While a session is live the card is one row; its name, visibility and privacy open with Session options.
+            if !session || LabState.expanded: HorizontalLayout {
                 padding-top: 2px;
                 spacing: 18px;
                 VerticalLayout {
@@ -423,7 +426,7 @@ component AlbionLabCard inherits Panel {
                     Check { text: T.s("Share dungeon location (map names)"); checked: LabState.share-location; toggled(value) => { LabState.set-share-location(value); } }
                 }
             }
-            HorizontalLayout {
+            if !session || LabState.expanded: HorizontalLayout {
                 alignment: end;
                 LinkButton { text: T.s("Disconnect account"); clicked => { MeterState.confirm = "disconnect"; } }
             }
@@ -502,13 +505,36 @@ component BarsPanel inherits Panel {
                 copy(format) => { MeterState.copy(format); }
             }
         }
-        if MeterState.bars.length == 0: Text {
-            text: T.s(Shell.record-status == "idle" ? "Press Play, then fight: party members appear here." : "Waiting for combat…");
-            color: Theme.muted;
-            font-size: 13px;
-            horizontal-alignment: center;
-            height: 74px;
-            vertical-alignment: center;
+        // Recording without a fight yet says whether the game's traffic reaches the meter, the first thing to check.
+        if MeterState.bars.length == 0: VerticalLayout {
+            padding-top: 22px;
+            padding-bottom: 22px;
+            spacing: 12px;
+            alignment: center;
+            private property <bool> idle: Shell.record-status == "idle";
+            private property <bool> traffic: CaptureState.game-messages > 0;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                if !idle: Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: traffic ? Theme.good : Theme.warn; }
+                Text {
+                    text: T.s(idle ? "Press Play, then fight: party members appear here." : traffic ? "Receiving the game's traffic — waiting for combat…" : "No Albion traffic yet.");
+                    color: idle ? Theme.muted : Theme.text-2;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+            }
+            if !idle && !traffic: Text {
+                text: T.s("Is the game open and in a zone? If it is, check the network interface in the Capture tab.");
+                color: Theme.muted;
+                font-size: 12.5px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if !idle && !traffic: HorizontalLayout {
+                alignment: center;
+                Button { text: T.s("Open Capture"); icon: Icons.database; clicked => { Shell.view = "capture"; } }
+            }
         }
         if MeterState.bars.length > 0: VerticalLayout {
             padding-left: 14px;

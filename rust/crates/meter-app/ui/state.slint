@@ -32,6 +32,9 @@ export global Shell {
     in property <string> record-status: "idle";
     in property <bool> has-snapshot;
     in property <bool> maximized;
+    // Kept above other windows (the game), where the system lets an app ask for it (Windows, X11; not Wayland).
+    in property <bool> pinned;
+    in property <bool> can-pin;
     in property <bool> journal-enabled;
     in property <string> error;
     // idle | checking | current | downloading | ready | installing | error
@@ -43,7 +46,7 @@ export global Shell {
     callback set-language(bool);
     // The shown view changed (the journal draws itself only while it is shown).
     callback view-changed(string);
-    // minimize | maximize | close | drag | resize-<n|s|e|w|ne|nw|se|sw>
+    // pin | minimize | maximize | close | drag | resize-<n|s|e|w|ne|nw|se|sw>
     callback window-action(string);
     callback dismiss-error();
     callback install-update();
@@ -76,6 +79,8 @@ export global MeterState {
 }
 
 export global LabState {
+    // The live session's name, visibility and privacy options are shown on request, so the table keeps the room.
+    in-out property <bool> expanded;
     in property <bool> loaded;
     in property <bool> connected;
     in property <bool> has-account;
@@ -138,6 +143,8 @@ export global CaptureState {
     in property <bool> copied;
     in property <string> frames: "0";
     in property <string> transport: "0";
+    // Albion transport messages seen by this capture: 0 means no game traffic has reached the meter yet.
+    in property <int> game-messages;
     in property <string> traffic: "—";
     in property <string> drops: "—";
     in property <[DiagRow]> diagnostics;

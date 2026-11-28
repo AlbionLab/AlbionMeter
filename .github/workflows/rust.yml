@@ -7,17 +7,16 @@ name: Rust
 #     latest.yml) the meter reads from a fixed address, however many Electron releases come after it.
 # Both are prereleases and never GitHub's "Latest": that stays the last Electron meter (v0.1.29), whose update is the
 # Rust meter itself, so a player still on any older Electron version updates to it and from there moves to Rust.
+# Only main builds: other branches are tried on the developer's machine and reach CI when they are merged.
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
 permissions:
   contents: read
-# A newer push cancels a pull request's checks; a push's run always finishes, so a release is never left half done.
+# A run always finishes, so a release is never left half done.
 concurrency:
   group: rust-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 env:
   CARGO_TERM_COLOR: never
   NPCAP_SDK: https://npcap.com/dist/npcap-sdk-1.15.zip

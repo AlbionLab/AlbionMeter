@@ -438,11 +438,19 @@ component Bar inherits Rectangle {
     border-radius: 7px;
     background: Theme.surface-2;
     clip: true;
+    // A player with nothing in this metric (no healing in the healing view) is dimmed rather than shown at full weight.
+    opacity: bar.fraction > 0 ? 1 : 0.55;
     Rectangle {
         x: 0;
         width: parent.width * bar.fraction;
         background: bar.color.with-alpha(0.28);
-        Rectangle { x: parent.width - 2px; width: 2px; background: bar.color; }
+        // The edge of the fill is left out where it would cut through the value and its share.
+        Rectangle {
+            x: parent.width - 2px;
+            width: 2px;
+            background: bar.color;
+            visible: parent.width < values.x - 6px || parent.width > values.x + values.width + 6px;
+        }
     }
     HorizontalLayout {
         padding-left: 8px;
@@ -460,7 +468,7 @@ component Bar inherits Rectangle {
             if !bar.has-icon: Text { text: "?"; color: Theme.faint; font-size: 12px; }
         }
         Text { text: bar.name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
-        HorizontalLayout {
+        values := HorizontalLayout {
             spacing: 4px;
             Text { text: bar.value; color: Theme.text; font-family: Theme.mono; font-size: 13px; font-weight: 600; vertical-alignment: center; }
             Text { text: "(" + bar.share + ")"; color: Theme.text-2; font-family: Theme.mono; font-size: 11px; vertical-alignment: center; }

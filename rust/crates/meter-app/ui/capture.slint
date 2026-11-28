@@ -198,12 +198,26 @@ export component CaptureView inherits VerticalLayout {
             }
         }
     }
-    HorizontalLayout {
+    // Four across; two by two in a narrow window, where a quarter of the width cut every label short.
+    if root.width > 900px: HorizontalLayout {
         spacing: 14px;
         StatCard { narrow: root.width <= 1080px; icon: Icons.activity; tone: "orange"; label: T.s("Captured frames"); value: CaptureState.frames; }
         StatCard { narrow: root.width <= 1080px; icon: Icons.layers; tone: "blue"; label: T.s("Transport messages"); value: CaptureState.transport; }
         StatCard { narrow: root.width <= 1080px; icon: Icons.database; tone: "violet"; label: T.s("Processed traffic"); value: CaptureState.traffic; }
         StatCard { narrow: root.width <= 1080px; icon: Icons.info; tone: "red"; label: T.s("Adapter drops"); value: CaptureState.drops; }
+    }
+    if root.width <= 900px: VerticalLayout {
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 14px;
+            StatCard { narrow: true; icon: Icons.activity; tone: "orange"; label: T.s("Captured frames"); value: CaptureState.frames; }
+            StatCard { narrow: true; icon: Icons.layers; tone: "blue"; label: T.s("Transport messages"); value: CaptureState.transport; }
+        }
+        HorizontalLayout {
+            spacing: 14px;
+            StatCard { narrow: true; icon: Icons.database; tone: "violet"; label: T.s("Processed traffic"); value: CaptureState.traffic; }
+            StatCard { narrow: true; icon: Icons.info; tone: "red"; label: T.s("Adapter drops"); value: CaptureState.drops; }
+        }
     }
     if columns: HorizontalLayout {
         spacing: 14px;

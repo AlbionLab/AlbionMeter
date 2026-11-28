@@ -76,6 +76,8 @@ export component RankingCard inherits Window {
             border-radius: 5px;
             background: row.has-icon ? transparent : #0a0d13;
             if row.has-icon: Image { width: 26px; height: 26px; source: row.icon; image-fit: contain; }
+            // A weapon not identified yet: the same "?" the meter's table shows, instead of an empty square.
+            if !row.has-icon: Text { text: "?"; color: #545e6f; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
         }
         HorizontalLayout {
             x: 64px;

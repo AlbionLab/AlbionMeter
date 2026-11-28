@@ -377,7 +377,27 @@ pub struct CapturedCombatObservation {
     gear_history: CsMap<Guid, Vec<Gear>>,
     /// Each character's member id text, formatted once.
     member_keys: HashMap<Guid, Arc<str>>,
+    /// The type of each mob in view (its index in the game's mobs.bin), from its appearance (event 123).
+    mob_types: CsMap<Key, i32>,
+    /// Mob types whose damage taken is not counted (training dummies, adds the party chose to leave out).
+    ignored_mobs: HashSet<i32>,
+    /// The mob types hit most recently, newest first, so the player can tell which one to ignore.
+    recent_mobs: VecDeque<RecentMob>,
 }
+
+/// A mob type hit during this capture: the damage it took from anyone seen and when it was last hit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecentMob {
+    /// The index in the game's mobs.bin, as the server sends it.
+    pub mob_type: i32,
+    pub damage: f64,
+    pub hits: u64,
+    /// Microseconds, as the capture's timestamps.
+    pub last_hit: i64,
+}
+
+/// How many mob types the recent list keeps.
+const RECENT_MOBS: usize = 50;
 
 impl CapturedCombatObservation {
     pub fn new(sources: Option<Arc<CombatSourceCatalog>>) -> Self {
@@ -489,6 +509,7 @@ impl CapturedCombatObservation {
         self.flush_unidentified();
         self.new_visit(since);
         self.entities.clear();
+        self.mob_types.clear();
         self.party_objects.clear();
         self.unknown_time_party_objects.clear();
         for (key, at) in arrived_party {
@@ -663,6 +684,28 @@ impl CapturedCombatObservation {
         self.characters.iter().map(|(id, e)| (*id, self.fresh_weapon(e))).collect()
     }
 
+    /// The mob types (mobs.bin indices) whose damage taken is left out of the count from now on.
+    pub fn set_ignored_mobs(&mut self, mobs: HashSet<i32>) {
+        self.ignored_mobs = mobs;
+    }
+
+    /// The mob types hit most recently, newest first.
+    pub fn recent_mobs(&self) -> Vec<RecentMob> {
+        self.recent_mobs.iter().cloned().collect()
+    }
+
+    fn note_mob_hit(&mut self, mob_type: i32, damage: f64, timestamp: i64) {
+        let mut mob = match self.recent_mobs.iter().position(|m| m.mob_type == mob_type) {
+            Some(at) => self.recent_mobs.remove(at).unwrap(),
+            None => RecentMob { mob_type, damage: 0.0, hits: 0, last_hit: timestamp },
+        };
+        mob.damage += damage;
+        mob.hits += 1;
+        mob.last_hit = timestamp;
+        self.recent_mobs.push_front(mob);
+        self.recent_mobs.truncate(RECENT_MOBS);
+    }
+
     pub fn engine(&self) -> Option<&CombatEngine> {
         self.engine.as_ref()
     }
@@ -690,6 +733,7 @@ impl CapturedCombatObservation {
         self.flush_unidentified();
         self.new_visit(timestamp);
         self.entities.clear();
+        self.mob_types.clear();
         self.party_objects.clear();
         self.unknown_time_party_objects.clear();
         self.pending_equipment.clear();
@@ -836,6 +880,7 @@ impl CapturedCombatObservation {
         {
             if self.local_id.is_some() {
                 self.entities.clear();
+                self.mob_types.clear();
                 self.characters.clear();
                 self.roster.clear();
                 self.engine = None;
@@ -853,6 +898,7 @@ impl CapturedCombatObservation {
         {
             self.connection = Some(local.connection.clone());
             self.entities.retain(|k, _| k.0 == local.connection);
+            self.mob_types.retain(|k, _| k.0 == local.connection);
         }
         self.pending_equipment.retain(|_, v| timestamp - v.1 <= 15_000_000);
         if let Some(local) = local
@@ -1007,6 +1053,12 @@ impl CapturedCombatObservation {
             && let Some(observed) = integer(field(0))
         {
             let player = code == Some(29);
+            if !player && let Some(mob_type) = integer(field(1)).and_then(|t| i32::try_from(t).ok()) {
+                let key = (connection.clone(), observed);
+                if self.mob_types.len() < 4096 || self.mob_types.contains_key(&key) {
+                    self.mob_types.insert(key, mob_type);
+                }
+            }
             let id = if player { field(7).and_then(Value::as_guid) } else { None };
             let name = if player {
                 field(1).and_then(Value::as_str).unwrap_or("Unknown player").to_owned()
@@ -1227,6 +1279,16 @@ impl CapturedCombatObservation {
                 continue;
             };
             let target = integer(field(0));
+            // Damage to a mob is noted by type; a type the player chose to ignore counts for no one (and starts no clock).
+            if delta < 0.0
+                && let Some(mob_type) = target.and_then(|t| self.mob_types.get(&(connection.clone(), t)).copied())
+            {
+                self.note_mob_hit(mob_type, -delta, timestamp);
+                if self.ignored_mobs.contains(&mob_type) {
+                    self.count("ignoredMobDamage", 1);
+                    continue;
+                }
+            }
             if self.engine.is_none() {
                 self.engine = Some(CombatEngine::empty(None));
                 self.start = timestamp;

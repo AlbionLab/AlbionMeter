@@ -711,6 +711,29 @@ fn captured_combat_counts_batches_once_and_isolates_unresolved_actors() {
 }
 
 #[test]
+fn damage_to_an_ignored_mob_type_counts_for_no_one_and_every_hit_mob_type_is_listed_newest_first() {
+    let id = new_id();
+    let local = local(id, 10, "Alpha", "map", 1, "flow");
+    let mut observation = CapturedCombatObservation::new(None);
+    observation.set_ignored_mobs([424].into());
+    observation.on(ev(p![252 => 123, 0 => 30, 1 => 424]), "flow", "dummy", 1, Some(&local), None);
+    observation.on(ev(p![252 => 123, 0 => 31, 1 => 77]), "flow", "boss", 1, Some(&local), None);
+    observation.on(ev(p![252 => 6, 0 => 30, 2 => -310f32, 6 => 10i64]), "flow", "hit-dummy", 2, Some(&local), None);
+    assert!(observation.snapshot().is_none(), "an ignored mob's damage starts no count");
+    assert_eq!(diagnostic(&observation, "ignoredMobDamage"), Some(1));
+    observation.on(ev(p![252 => 6, 0 => 31, 2 => -100f32, 6 => 10i64]), "flow", "hit-boss", 3, Some(&local), None);
+    assert_eq!(observation.snapshot().unwrap().total_damage, 100.0);
+    observation.on(ev(p![252 => 6, 0 => 30, 2 => -40f32, 6 => 10i64]), "flow", "hit-dummy-again", 4, Some(&local), None);
+    assert_eq!(observation.snapshot().unwrap().total_damage, 100.0);
+    let recent = observation.recent_mobs();
+    assert_eq!(recent.iter().map(|m| (m.mob_type, m.damage, m.hits)).collect::<Vec<_>>(), [(424, 350.0, 2), (77, 100.0, 1)]);
+    // Leaving the list makes the type count again.
+    observation.set_ignored_mobs(Default::default());
+    observation.on(ev(p![252 => 6, 0 => 30, 2 => -25f32, 6 => 10i64]), "flow", "hit-dummy-counted", 5, Some(&local), None);
+    assert_eq!(observation.snapshot().unwrap().total_damage, 125.0);
+}
+
+#[test]
 fn captured_damage_keeps_raw_overkill_and_recognizes_mob_targets() {
     let id = new_id();
     let local = local(id, 10, "Alpha", "map", 1, "flow");

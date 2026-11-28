@@ -170,8 +170,27 @@ export struct CatalogRow {
     id: string,
 }
 
+// A mob type of the catalog or of the recently hit list, with whether its damage taken is ignored.
+export struct MobRow {
+    id: string,
+    index: string,
+    name: string,
+    tier: string,
+    category: string,
+    faction: string,
+    ignored: bool,
+    damage: string,
+}
+
 export global CatalogState {
     in-out property <string> tab: "weapons";
+    in property <string> mob-count: "0";
+    in property <[MobRow]> mob-rows;
+    // The mob types hit in this capture, newest first: how a player finds the one to ignore (and checks its name).
+    in property <[MobRow]> recent-mobs;
+    in property <int> ignored-count;
+    // A mob's unique name: its damage taken stops (or starts again) being counted.
+    callback toggle-mob(string);
     in property <string> weapon-count: "0";
     in property <string> map-count: "0";
     in property <string> game-version;

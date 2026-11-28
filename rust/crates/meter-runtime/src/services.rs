@@ -388,7 +388,20 @@ pub(crate) fn catalog(maps: &MapCatalog) -> Option<feed::Catalog> {
         imported_at: Some(data.imported_at.clone()),
         weapons: data.weapons.iter().flatten().map(|weapon| feed::CatalogEntry { id: weapon.id.as_str().into(), name: weapon.name.as_str().into(), group: weapon.family.as_str().into(), tier: tier(weapon.tier) }).collect(),
         maps: data.maps.iter().map(|map| feed::CatalogEntry { id: map.id.as_str().into(), name: map.name.as_str().into(), group: map.kind.as_str().into(), tier: tier(map.tier) }).collect(),
+        mobs: data.mobs.iter().flatten().map(mob_entry).collect(),
     })
+}
+
+pub(crate) fn mob_entry(mob: &meter_core::maps::MobDefinition) -> feed::MobEntry {
+    feed::MobEntry {
+        index: mob.index,
+        id: mob.id.as_str().into(),
+        name: mob.name.as_str().into(),
+        name_pt: mob.name_pt.as_deref().map(Into::into),
+        tier: mob.tier.and_then(|tier| u8::try_from(tier).ok()),
+        category: mob.category.as_str().into(),
+        faction: mob.faction.as_str().into(),
+    }
 }
 
 const IMPORT_FAILED: &str = "The game files could not be imported. Select an installed game folder with valid world.bin, items.bin and localization.bin files.";
@@ -438,7 +451,13 @@ pub(crate) fn import_catalog(config: &Config, folder: &Path) -> Result<MapCatalo
     if version.chars().count() > 200 {
         return Err(IMPORT_FAILED.into());
     }
-    let data = meter_core::importer::import_maps(&world, items.as_deref(), localization.as_deref(), &version, "browser-folder-selection/world.bin").map_err(|_| IMPORT_FAILED.to_owned())?;
+    let mut data = meter_core::importer::import_maps(&world, items.as_deref(), localization.as_deref(), &version, "browser-folder-selection/world.bin").map_err(|_| IMPORT_FAILED.to_owned())?;
+    // The installed game's mobs, matching its patch; a folder without a readable mobs.bin keeps the shipped ones.
+    data.mobs = read_limited(&game_data.join("mobs.bin"))
+        .ok()
+        .flatten()
+        .and_then(|mobs| meter_core::importer::import_mobs(&mobs, localization.as_deref()).ok())
+        .or_else(|| config.shipped_mobs());
     let mut catalog = MapCatalog::default();
     catalog.save(config.maps_path(), data.clone()).map_err(|error| error.to_string())?;
     Ok(data)

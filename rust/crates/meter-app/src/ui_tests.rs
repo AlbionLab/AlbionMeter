@@ -16,7 +16,7 @@ use crate::controller::Controller;
 use crate::feed::*;
 use crate::i18n::Language;
 use crate::ranking::{Metric, player_names, ranking_text};
-use crate::{AppWindow, CaptureState, CatalogState, JournalState, LabState, MeterState, Shell, fixture};
+use crate::{AppWindow, CaptureState, CatalogState, JournalState, LabState, MeterState, MobRow, Shell, fixture};
 
 struct Ui {
     app: AppWindow,
@@ -421,3 +421,21 @@ fn dungeon_journal_interactions() {
 }
 
 
+
+#[test]
+fn ignoring_a_mob_hit_recently_sends_the_list_and_marks_it_in_both_lists() {
+    let ui = start("game-mobs", Language::En);
+    let catalog = ui.app.global::<CatalogState>();
+    assert_eq!(catalog.get_recent_mobs().row_count(), 4, "every type hit, the one the catalog lacks too");
+    assert_eq!(catalog.get_recent_mobs().row_data(3).unwrap().id, "", "an unknown type has no name to save");
+    // The first Ignore damage of the window is the Training Dummy hit recently.
+    ui.click_element(&ui.all("Ignore damage")[0]);
+    assert_eq!(ui.commands(), [Command::IgnoreMobs(vec!["MOB_TUTORIAL_DUMMY".into()])]);
+    assert_eq!(catalog.get_ignored_count(), 1);
+    assert!(catalog.get_recent_mobs().row_data(0).unwrap().ignored);
+    let all: Vec<MobRow> = catalog.get_mob_rows().iter().collect();
+    assert!(all.iter().any(|row| row.id == "MOB_TUTORIAL_DUMMY" && row.ignored), "the same mob is ignored in the full list");
+    ui.click_element(&ui.all("Ignore damage")[0]);
+    assert_eq!(ui.commands(), [Command::IgnoreMobs(vec![])]);
+    assert_eq!(catalog.get_ignored_count(), 0);
+}

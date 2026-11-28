@@ -19,7 +19,7 @@ use crate::journal::Journal;
 use crate::merge::Record;
 use crate::ranking::{Metric, contributions, player_names, ranking_text};
 use crate::ranking_image;
-use crate::{AppWindow, JournalState, BarRow, CaptureState, CatalogRow, CatalogState, DiagRow, LabState, MeterState, SelectOption, Shell, T};
+use crate::{AppWindow, JournalState, BarRow, CaptureState, CatalogRow, CatalogState, DiagRow, LabState, MeterState, MobRow, SelectOption, Shell, T};
 
 /// The second click of a double click on a record control is dropped (the browser's `event.detail > 1`).
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
@@ -176,6 +176,11 @@ pub struct Controller {
     catalog_message: String,
     catalog_busy: bool,
     catalog_rows: Rc<VecModel<CatalogRow>>,
+    mob_rows: Rc<VecModel<MobRow>>,
+    recent_mob_rows: Rc<VecModel<MobRow>>,
+    recent_mobs: Option<Arc<Vec<HitMob>>>,
+    /// The mobs (unique names) whose damage taken is not counted.
+    ignored_mobs: std::collections::BTreeSet<String>,
     storage: String,
     update: UpdateState,
     /// Whether the language and the window placement are saved (not while taking screenshots).
@@ -227,6 +232,10 @@ impl Controller {
             catalog_message: String::new(),
             catalog_busy: false,
             catalog_rows: Rc::new(VecModel::default()),
+            mob_rows: Rc::new(VecModel::default()),
+            recent_mob_rows: Rc::new(VecModel::default()),
+            recent_mobs: None,
+            ignored_mobs: Default::default(),
             storage: String::new(),
             update: UpdateState::Idle,
             persist: true,
@@ -390,6 +399,9 @@ impl Controller {
 
         let catalog = app.global::<CatalogState>();
         catalog.set_rows(model(&this.borrow().catalog_rows));
+        catalog.set_mob_rows(model(&this.borrow().mob_rows));
+        catalog.set_recent_mobs(model(&this.borrow().recent_mob_rows));
+        catalog.on_toggle_mob(with(Box::new(|this, id| this.toggle_mob(&id))));
         catalog.on_tab_changed(with(Box::new(|this, tab| {
             this.with_app(|app| app.global::<CatalogState>().set_tab(tab));
             this.render_catalog();
@@ -490,6 +502,10 @@ impl Controller {
             }
             FeedEvent::Catalog(catalog) => {
                 self.catalog = Some(catalog);
+                self.render_catalog();
+            }
+            FeedEvent::RecentMobs(mobs) => {
+                self.recent_mobs = Some(mobs);
                 self.render_catalog();
             }
             FeedEvent::CatalogMessage(text) => {
@@ -926,10 +942,73 @@ impl Controller {
         });
     }
 
+    /// The saved list of ignored mobs, sent to the meter at start.
+    pub fn restore_ignored_mobs(&mut self, mobs: Vec<String>) {
+        self.ignored_mobs = mobs.into_iter().collect();
+        let _ = self.commands.send(Command::IgnoreMobs(self.ignored_mobs.iter().map(|id| id.as_str().into()).collect()));
+        self.render_catalog();
+    }
+
+    fn toggle_mob(&mut self, id: &str) {
+        if !self.ignored_mobs.remove(id) {
+            self.ignored_mobs.insert(id.to_owned());
+        }
+        let list: Vec<String> = self.ignored_mobs.iter().cloned().collect();
+        if self.persist {
+            desktop::save_ignored_mobs(&list);
+        }
+        let _ = self.commands.send(Command::IgnoreMobs(list.iter().map(|id| id.as_str().into()).collect()));
+        self.render_catalog();
+    }
+
+    fn mob_row(&self, mob: Option<&MobEntry>, mob_type: i32, damage: Option<f64>) -> MobRow {
+        let language = self.language();
+        let category = mob.map_or("", |mob| &mob.category);
+        let name = mob.map(|mob| if language == Language::Pt { mob.name_pt.as_deref().unwrap_or(&mob.name) } else { &mob.name });
+        MobRow {
+            id: mob.map_or(String::new(), |mob| mob.id.to_string()).into(),
+            index: format!("#{mob_type}").into(),
+            name: name.map_or_else(|| tf(language, "Unknown mob {index}", &[("index", &mob_type.to_string())]), str::to_owned).into(),
+            tier: mob.and_then(|mob| mob.tier).map(|tier| format!("T{tier}")).unwrap_or_default().into(),
+            category: category.into(),
+            faction: mob.map_or("", |mob| &mob.faction).into(),
+            ignored: mob.is_some_and(|mob| self.ignored_mobs.contains(mob.id.as_ref())),
+            damage: damage.map(|damage| compact(language, damage)).unwrap_or_default().into(),
+        }
+    }
+
     fn render_catalog(&self) {
         let language = self.language();
         let Some(app) = self.app.upgrade() else { return };
         let state = app.global::<CatalogState>();
+        sync(
+            &self.recent_mob_rows,
+            self.recent_mobs.iter().flat_map(|mobs| mobs.iter()).map(|hit| self.mob_row(hit.mob.as_ref(), hit.mob_type, Some(hit.damage))),
+        );
+        state.set_ignored_count(self.ignored_mobs.len() as i32);
+        state.set_mob_count(self.catalog.as_deref().map_or(0, |catalog| catalog.mobs.len()).to_string().into());
+        if state.get_tab() == "mobs" {
+            let query = state.get_search().to_lowercase();
+            let matches: Vec<&MobEntry> = self
+                .catalog
+                .as_deref()
+                .map(|catalog| {
+                    catalog
+                        .mobs
+                        .iter()
+                        .filter(|mob| format!("{} {} {} {} {}", mob.id, mob.name, mob.name_pt.as_deref().unwrap_or(""), mob.category, mob.faction).to_lowercase().contains(&query))
+                        .collect()
+                })
+                .unwrap_or_default();
+            sync(&self.mob_rows, matches.iter().take(100).map(|mob| self.mob_row(Some(mob), mob.index, None)));
+            let mut results = tf(language, "{n} results", &[("n", &precise(language, matches.len() as f64))]);
+            if matches.len() > 100 {
+                results.push_str(t(language, " · Showing the first 100, refine your search for more"));
+            }
+            state.set_empty(matches.is_empty());
+            state.set_results(results.into());
+            return self.render_catalog_side(&state);
+        }
         let weapons = state.get_tab() == "weapons";
         let query = state.get_search().to_lowercase();
         let entries = self.catalog.as_deref().map(|catalog| if weapons { &catalog.weapons } else { &catalog.maps });
@@ -949,9 +1028,14 @@ impl Controller {
         if matches.len() > 100 {
             results.push_str(t(language, " · Showing the first 100, refine your search for more"));
         }
-        let catalog = self.catalog.as_deref();
         state.set_empty(matches.is_empty());
         state.set_results(results.into());
+        self.render_catalog_side(&state);
+    }
+
+    fn render_catalog_side(&self, state: &CatalogState<'_>) {
+        let language = self.language();
+        let catalog = self.catalog.as_deref();
         state.set_weapon_count(catalog.map_or(0, |catalog| catalog.weapons.len()).to_string().into());
         state.set_map_count(catalog.map_or(0, |catalog| catalog.maps.len()).to_string().into());
         state.set_maps_kept(precise(language, catalog.map_or(0, |catalog| catalog.maps.len()) as f64).into());

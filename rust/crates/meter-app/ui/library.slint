@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { T } from "i18n.slint";
-import { CatalogState, CatalogRow, Shell } from "state.slint";
-import { Button, Segmented, SegButton, Panel, PanelHeading, TextField, SideRow, SideNote, CountBadge } from "widgets.slint";
+import { CatalogState, CatalogRow, MobRow, Shell } from "state.slint";
+import { Button, Check, Segmented, SegButton, Panel, PanelHeading, TextField, SideRow, SideNote, CountBadge } from "widgets.slint";
 
 component HeaderCell inherits Text {
     color: Theme.muted;
@@ -41,6 +41,45 @@ component CatalogTable {
     }
 }
 
+// NAME · CATEGORY · FACTION · TIER, and whether the mob's damage taken is counted.
+component MobTable {
+    in property <[MobRow]> rows;
+    in property <bool> recent;
+    private property <length> pad: 14px;
+    private property <length> toggle: 150px;
+    private property <length> c1: (self.width - 2 * pad - toggle) * (recent ? 0.5 : 0.44);
+    private property <length> c2: (self.width - 2 * pad - toggle) * (recent ? 0.2 : 0.2);
+    private property <length> c3: (self.width - 2 * pad - toggle) * (recent ? 0.3 : 0.24);
+    VerticalLayout {
+        Rectangle {
+            height: 34px;
+            HeaderCell { x: pad; width: c1; text: T.s("NAME"); }
+            HeaderCell { x: pad + c1; width: c2; text: T.s(recent ? "DAMAGE" : "CATEGORY"); }
+            HeaderCell { x: pad + c1 + c2; width: c3; text: T.s(recent ? "TYPE" : "FACTION"); }
+            if !recent: HeaderCell { x: pad + c1 + c2 + c3; text: T.s("TIER"); }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+        }
+        for row in rows: Rectangle {
+            height: 43px;
+            background: row.ignored ? Theme.surface-2 : touch.has-hover ? Theme.hover : transparent;
+            touch := TouchArea { }
+            Text { x: pad; width: c1 - 12px; text: row.name; color: row.ignored ? Theme.muted : Theme.text; font-size: 13px; font-weight: 500; overflow: elide; vertical-alignment: center; }
+            Text { x: pad + c1; width: c2 - 12px; text: recent ? row.damage : row.category; color: recent ? Theme.text : Theme.text-2; font-family: recent ? Theme.mono : Theme.sans; font-size: 13px; overflow: elide; vertical-alignment: center; }
+            Text { x: pad + c1 + c2; width: c3 - 12px; text: recent ? row.index + (row.category != "" ? " · " + row.category : "") : row.faction; color: Theme.muted; font-family: recent ? Theme.mono : Theme.sans; font-size: recent ? 12px : 13px; overflow: elide; vertical-alignment: center; }
+            if !recent && row.tier != "": CountBadge { x: pad + c1 + c2 + c3; y: (parent.height - self.height) / 2; text: row.tier; }
+            // A type the catalog does not know has no unique name to save, so it cannot be ignored.
+            if row.id != "": Check {
+                x: parent.width - pad - self.width;
+                y: (parent.height - self.height) / 2;
+                text: T.s("Ignore damage");
+                checked: row.ignored;
+                toggled(value) => { CatalogState.toggle-mob(row.id); }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.row; }
+        }
+    }
+}
+
 component SidePanel inherits Panel {
     in property <string> title;
     min-height: column.preferred-height;
@@ -58,7 +97,7 @@ component SideStack inherits VerticalLayout {
             padding: 16px;
             spacing: 12px;
             alignment: start;
-            Text { text: T.s("Select the installed game folder. Only world.bin, items.bin, localization.bin and the version identifier are read. Processing stays on your local server."); color: Theme.muted; font-size: 12.5px; wrap: word-wrap; }
+            Text { text: T.s("Select the installed game folder. Only world.bin, items.bin, mobs.bin, localization.bin and the version identifier are read. Processing stays on your local server."); color: Theme.muted; font-size: 12.5px; wrap: word-wrap; }
             HorizontalLayout {
                 alignment: start;
                 Button { text: T.s(CatalogState.busy ? "Importing…" : "Import game folder"); variant: "primary"; enabled: !CatalogState.busy; clicked => { CatalogState.import(); } }
@@ -75,6 +114,7 @@ component SideStack inherits VerticalLayout {
             padding-bottom: 6px;
             SideRow { first: true; label: T.s("Maps"); value: CatalogState.maps-kept; }
             SideRow { label: T.s("Weapon definitions"); value: CatalogState.weapons-kept; }
+            SideRow { label: T.s("Mob definitions"); value: CatalogState.mob-count; }
             SideRow { label: T.s("Game version"); value: CatalogState.game-version != "" ? CatalogState.game-version : T.s("Unknown"); }
             SideRow { label: T.s("Imported"); value: CatalogState.imported; }
         }
@@ -115,6 +155,7 @@ component CatalogPanel inherits Panel {
             Segmented {
                 SegButton { text: T.s("Weapons"); count: CatalogState.weapon-count; active: CatalogState.tab == "weapons"; clicked => { CatalogState.tab-changed("weapons"); } }
                 SegButton { text: T.s("Maps"); count: CatalogState.map-count; active: CatalogState.tab == "maps"; clicked => { CatalogState.tab-changed("maps"); } }
+                SegButton { text: T.s("Mobs"); count: CatalogState.mob-count; active: CatalogState.tab == "mobs"; clicked => { CatalogState.tab-changed("mobs"); } }
             }
             TextField {
                 search: true;
@@ -126,14 +167,59 @@ component CatalogPanel inherits Panel {
                 edited(value) => { CatalogState.search-changed(value); }
             }
         }
+        // Mobs: the types hit in this capture first (how the one to ignore is found), then every mob of the game.
+        if CatalogState.tab == "mobs": VerticalLayout {
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 12px;
+                padding-bottom: 8px;
+                spacing: 10px;
+                Text { text: T.s("Hit recently"); color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                Text {
+                    text: CatalogState.ignored-count == 0 ? T.s("No mob ignored: every hit counts.") : T.f("{n} ignored: their damage taken is not counted.", "n", CatalogState.ignored-count);
+                    color: Theme.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+            if CatalogState.recent-mobs.length == 0: Text {
+                text: T.s("Hit a mob in the game: it shows up here with its name, to ignore it in one click.");
+                color: Theme.muted;
+                font-size: 12.5px;
+                height: 48px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if CatalogState.recent-mobs.length > 0: Flickable {
+                height: min(recent.preferred-height, 220px);
+                content-height: recent.preferred-height;
+                recent := MobTable { width: parent.width; rows: CatalogState.recent-mobs; recent: true; }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 12px;
+                padding-bottom: 4px;
+                Text { text: T.s("All mobs"); color: Theme.text; font-size: 13px; font-weight: 600; }
+            }
+        }
         // .catalog-table: at most the window height less 290px, scrolling inside.
-        Flickable {
+        if CatalogState.tab != "mobs": Flickable {
             height: min(table.preferred-height, max(120px, Shell.window-height - 290px));
             content-height: table.preferred-height;
             table := CatalogTable { width: parent.width; }
         }
+        if CatalogState.tab == "mobs": Flickable {
+            height: min(mobs.preferred-height, max(120px, Shell.window-height - 520px));
+            content-height: mobs.preferred-height;
+            mobs := MobTable { width: parent.width; rows: CatalogState.mob-rows; }
+        }
         if CatalogState.empty: Text {
-            text: T.s(CatalogState.tab == "weapons" ? "No weapons match your search." : "No maps match your search.");
+            text: T.s(CatalogState.tab == "weapons" ? "No weapons match your search." : CatalogState.tab == "mobs" ? "No mobs match your search." : "No maps match your search.");
             color: Theme.muted;
             font-size: 12.5px;
             height: 62px;

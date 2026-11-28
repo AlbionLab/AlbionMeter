@@ -209,6 +209,30 @@ pub struct Catalog {
     pub imported_at: Option<String>,
     pub weapons: Vec<CatalogEntry>,
     pub maps: Vec<CatalogEntry>,
+    /// Every mob of mobs.bin (the imported game data, else the catalog shipped with the meter).
+    pub mobs: Vec<MobEntry>,
+}
+
+/// A mob type: `index` is what the server sends when one appears, `id` its unique name (stable across patches).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MobEntry {
+    pub index: i32,
+    pub id: Arc<str>,
+    pub name: Arc<str>,
+    pub name_pt: Option<Arc<str>>,
+    pub tier: Option<u8>,
+    /// boss, champion, elite, standard, summon, …
+    pub category: Arc<str>,
+    pub faction: Arc<str>,
+}
+
+/// A mob type hit in this capture: the damage it took and how many hits; `mob` is `None` for a type the catalog lacks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HitMob {
+    pub mob_type: i32,
+    pub mob: Option<MobEntry>,
+    pub damage: f64,
+    pub hits: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -277,6 +301,8 @@ pub enum FeedEvent {
     /// A weapon or item icon in the icon cache, by item id.
     Icon(Arc<str>, PathBuf),
     HistoryMessage { text: String, error: bool },
+    /// The mob types hit most recently in this capture, newest first.
+    RecentMobs(Arc<Vec<HitMob>>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -304,6 +330,8 @@ pub enum Command {
     ImportHistory(PathBuf),
     Icon(Arc<str>),
     InstallUpdate,
+    /// The mobs (unique names) whose damage taken is not counted; replaces the list.
+    IgnoreMobs(Vec<Arc<str>>),
 }
 
 /// Where the meter's data comes from. `run` is called once on a thread of its own and returns when `commands` closes.

@@ -38,6 +38,22 @@ pub struct IndexedWeaponDefinition {
     pub enchantment: i32,
 }
 
+/// A mob of the game's mobs.bin. `index` is its position in that file, the type the server sends when one appears.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobDefinition {
+    pub index: i32,
+    /// The unique name (`T6_MOB_KEEPER_…`), stable across patches where the index is not.
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub name_pt: Option<String>,
+    pub tier: Option<i32>,
+    /// boss, champion, elite, standard, summon, …
+    pub category: String,
+    pub faction: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MapCatalogData {
@@ -56,6 +72,8 @@ pub struct MapCatalogData {
     pub weapons: Option<Vec<WeaponDefinition>>,
     #[serde(default)]
     pub indexed_weapons: Option<Vec<IndexedWeaponDefinition>>,
+    #[serde(default)]
+    pub mobs: Option<Vec<MobDefinition>>,
 }
 
 const FAMILY_NAMES: [(&str, &str); 17] = [
@@ -84,6 +102,8 @@ pub struct MapCatalog {
     data: Option<MapCatalogData>,
     maps: HashMap<String, usize>,
     weapons: HashMap<i32, usize>,
+    mobs: HashMap<i32, usize>,
+    mob_ids: HashMap<String, usize>,
 }
 
 impl MapCatalog {
@@ -101,7 +121,13 @@ impl MapCatalog {
     fn set(&mut self, data: Option<MapCatalogData>) {
         self.maps.clear();
         self.weapons.clear();
+        self.mobs.clear();
+        self.mob_ids.clear();
         if let Some(data) = &data {
+            for (at, mob) in data.mobs.iter().flatten().enumerate() {
+                self.mobs.entry(mob.index).or_insert(at);
+                self.mob_ids.entry(mob.id.clone()).or_insert(at);
+            }
             for (index, map) in data.maps.iter().enumerate() {
                 self.maps.entry(map.id.clone()).or_insert(index);
             }
@@ -114,6 +140,16 @@ impl MapCatalog {
 
     pub fn data(&self) -> Option<&MapCatalogData> {
         self.data.as_ref()
+    }
+
+    /// The mob of this type (its mobs.bin index).
+    pub fn mob(&self, index: i32) -> Option<&MobDefinition> {
+        self.mobs.get(&index).map(|&at| &self.data.as_ref().unwrap().mobs.as_ref().unwrap()[at])
+    }
+
+    /// The mob with this unique name.
+    pub fn mob_by_id(&self, id: &str) -> Option<&MobDefinition> {
+        self.mob_ids.get(id).map(|&at| &self.data.as_ref().unwrap().mobs.as_ref().unwrap()[at])
     }
 
     pub fn find(&self, id: &str) -> Option<&MapDefinition> {

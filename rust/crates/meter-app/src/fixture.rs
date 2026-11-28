@@ -280,6 +280,23 @@ fn devices(value: &Value) -> DeviceList {
     }
 }
 
+fn mobs(value: &Value) -> Vec<MobEntry> {
+    let items = value.get("mobs").and_then(Value::as_array);
+    items
+        .into_iter()
+        .flatten()
+        .map(|mob| MobEntry {
+            index: mob.get("index").and_then(Value::as_i64).unwrap_or(-1) as i32,
+            id: text(mob, "id").unwrap_or_default().into(),
+            name: text(mob, "name").unwrap_or_default().into(),
+            name_pt: text(mob, "namePt").map(Into::into),
+            tier: mob.get("tier").and_then(Value::as_u64).map(|tier| tier as u8),
+            category: text(mob, "category").unwrap_or_default().into(),
+            faction: text(mob, "faction").unwrap_or_default().into(),
+        })
+        .collect()
+}
+
 fn catalog(value: &Value) -> Catalog {
     let entries = |key: &str, group: &str| {
         value
@@ -298,7 +315,7 @@ fn catalog(value: &Value) -> Catalog {
             })
             .unwrap_or_default()
     };
-    Catalog { game_version: text(value, "gameVersion"), imported_at: text(value, "importedAt"), weapons: entries("weapons", "family"), maps: entries("maps", "type") }
+    Catalog { game_version: text(value, "gameVersion"), imported_at: text(value, "importedAt"), weapons: entries("weapons", "family"), maps: entries("maps", "type"), mobs: mobs(value) }
 }
 
 fn update(value: &Value) -> UpdateState {
@@ -436,7 +453,21 @@ pub fn screen(path: &Path, name: &str) -> Result<Screen, String> {
             events.push(FeedEvent::Capture(Arc::new(capture(value))));
         }
         if let Some(value) = root.get("catalog").filter(|value| value.is_object()) {
-            events.push(FeedEvent::Catalog(Arc::new(catalog(value))));
+            let catalog = catalog(value);
+            // The mob types hit recently, each with its catalog entry, as the meter sends them.
+            if let Some(hits) = root.get("recentMobs").and_then(Value::as_array) {
+                let hit = |hit: &Value| {
+                    let mob_type = hit.get("mobType").and_then(Value::as_i64).unwrap_or(-1) as i32;
+                    HitMob {
+                        mob_type,
+                        mob: catalog.mobs.iter().find(|mob| mob.index == mob_type).cloned(),
+                        damage: hit.get("damage").and_then(Value::as_f64).unwrap_or(0.0),
+                        hits: hit.get("hits").and_then(Value::as_u64).unwrap_or(0),
+                    }
+                };
+                events.push(FeedEvent::RecentMobs(Arc::new(hits.iter().map(hit).collect())));
+            }
+            events.push(FeedEvent::Catalog(Arc::new(catalog)));
         }
         if let Some(path) = root.get("storage").and_then(|storage| text(storage, "databasePath")) {
             events.push(FeedEvent::StoragePath(path));

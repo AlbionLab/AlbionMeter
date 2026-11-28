@@ -309,6 +309,17 @@ impl CaptureAnalysis {
         self.character.restore(character);
     }
 
+    /// Leaves the damage taken by these mob types (mobs.bin indices) out of the record and the dungeon runs.
+    pub fn set_ignored_mobs(&mut self, mobs: std::collections::HashSet<i32>) {
+        self.dungeons.set_ignored_mobs(mobs.clone());
+        self.combat.set_ignored_mobs(mobs);
+    }
+
+    /// The mob types hit most recently in this capture, newest first.
+    pub fn recent_mobs(&self) -> Vec<crate::observation::combat::RecentMob> {
+        self.combat.recent_mobs()
+    }
+
     pub fn known_players(&self) -> Vec<KnownPlayer> {
         self.combat.known_players()
     }

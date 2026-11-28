@@ -3,7 +3,7 @@
 
 use crate::backend::{CaptureBackend, SystemCapture};
 use meter_core::catalog::CombatSourceData;
-use meter_core::maps::MapCatalog;
+use meter_core::maps::{MapCatalog, MapCatalogData, MobDefinition};
 use meter_core::CombatSourceCatalog;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -114,7 +114,20 @@ impl Config {
     pub(crate) fn load_maps(&self) -> MapCatalog {
         let imported = self.maps_path();
         let path = if imported.exists() { Some(imported) } else { self.assets.as_ref().map(|assets| assets.join("maps.json")) };
-        path.filter(|path| path.exists()).map(MapCatalog::load).unwrap_or_default()
+        let mut data: Option<MapCatalogData> = path.filter(|path| path.exists()).and_then(|path| std::fs::read_to_string(path).ok()).and_then(|text| serde_json::from_str(&text).ok());
+        // A catalog imported before mobs were read (or the shipped maps.json) takes the shipped mobs.
+        if let Some(data) = &mut data
+            && data.mobs.is_none()
+        {
+            data.mobs = self.shipped_mobs();
+        }
+        MapCatalog::new(data)
+    }
+
+    /// `assets/mobs.json`: the mobs of the game version the meter was built with.
+    pub(crate) fn shipped_mobs(&self) -> Option<Vec<MobDefinition>> {
+        let text = std::fs::read_to_string(self.assets.as_ref()?.join("mobs.json")).ok()?;
+        serde_json::from_str(&text).ok()
     }
 }
 

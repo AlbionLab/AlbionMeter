@@ -97,3 +97,24 @@ fn world_clusters_import_as_maps_with_tiers_exits_and_indexed_weapons() {
     assert!(open(&[]).is_err() && open(&[1, 2, 3, 4, 5, 6, 7, 8]).is_err());
     assert!(open(&encrypt("<!DOCTYPE x [<!ENTITY a 'b'>]><x>&a;</x>")).is_ok_and(|text| import_combat(text.as_bytes(), &[], None, "", None).is_err()));
 }
+
+#[test]
+fn mobs_are_read_in_file_order_with_their_english_and_portuguese_names() {
+    let mobs = encrypt(concat!(
+        "<Mobs><Mob uniquename='T6_MOB_KEEPER_SPEAR_CHAMPION' tier='6' mobtypecategory='champion' faction='KEEPER' namelocatag='@MOB_KEEPER_SPEAR' avatar='keeperspear1'/>",
+        "<Mob uniquename='T8_MOB_UNDEAD_TRAINING_DUMMY' tier='8' faction='UNDEAD'/>",
+        "</Mobs>"
+    ));
+    let localization = encrypt(concat!(
+        "<tmx><body>",
+        "<tu tuid='@MOB_KEEPER_SPEAR'><tuv xml:lang='EN-US'><seg>Keeper Spearman</seg></tuv><tuv xml:lang='PT-BR'><seg>Lanceiro Guardião</seg></tuv></tu>",
+        "</body></tmx>"
+    ));
+    let read = meter_core::importer::import_mobs(&mobs, Some(&localization)).unwrap();
+    assert_eq!(read.len(), 2);
+    assert_eq!((read[0].index, read[0].id.as_str(), read[0].name.as_str(), read[0].name_pt.as_deref()), (0, "T6_MOB_KEEPER_SPEAR_CHAMPION", "Keeper Spearman", Some("Lanceiro Guardião")));
+    assert_eq!((read[0].tier, read[0].category.as_str(), read[0].faction.as_str()), (Some(6), "champion", "KEEPER"));
+    // No name in the localization: the unique name made readable; no category: a standard mob.
+    assert_eq!((read[1].index, read[1].name.as_str(), read[1].name_pt.as_deref(), read[1].category.as_str()), (1, "Undead Training Dummy", None, "standard"));
+    assert!(meter_core::importer::import_mobs(&encrypt("<items/>"), None).is_err());
+}

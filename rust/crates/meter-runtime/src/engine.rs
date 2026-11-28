@@ -162,6 +162,10 @@ pub(crate) struct Engine {
     last_character: Option<LocalCharacterSnapshot>,
     last_party: Option<i64>,
     shown: Shown,
+    /// The mobs (unique names) whose damage taken is not counted, as the app last sent them.
+    ignored_mobs: Vec<Arc<str>>,
+    /// The recent mobs last published, so an unchanged list is not sent again.
+    shown_mobs: Vec<meter_core::observation::combat::RecentMob>,
     oldest_frame: Option<i64>,
     open_dungeon: Option<String>,
     open_published: u64,
@@ -239,6 +243,8 @@ impl Engine {
             last_character: None,
             last_party: None,
             shown: Shown { since: -1, ..Shown::default() },
+            ignored_mobs: Vec::new(),
+            shown_mobs: Vec::new(),
             oldest_frame: None,
             open_dungeon: None,
             open_published: 0,
@@ -347,6 +353,8 @@ impl Engine {
             Input::Opened { generation, result } => self.opened(generation, result),
             Input::Catalog(maps) => {
                 self.names = Names::new(maps, self.shared.sources.clone());
+                // Another game version can number the mobs differently: the names are resolved again.
+                self.apply_ignored_mobs();
                 self.refresh();
                 self.publish_record(false);
             }
@@ -356,6 +364,10 @@ impl Engine {
 
     fn command(&mut self, command: Command) {
         match command {
+            Command::IgnoreMobs(mobs) => {
+                self.ignored_mobs = mobs;
+                self.apply_ignored_mobs();
+            }
             Command::StartRecord | Command::PauseRecord | Command::ResumeRecord | Command::NewRecord | Command::StopRecord => {
                 let result = self.record_command(&command);
                 self.publish_status();
@@ -404,7 +416,46 @@ impl Engine {
         if let Some(party) = &self.seeds.party {
             analysis.restore_party(party.clone());
         }
+        analysis.set_ignored_mobs(self.ignored_mob_types());
         analysis
+    }
+
+    /// The ignored mobs' types in the current catalog; a name the catalog does not know is left out.
+    fn ignored_mob_types(&self) -> std::collections::HashSet<i32> {
+        self.ignored_mobs.iter().filter_map(|id| self.names.maps.mob_by_id(id)).map(|mob| mob.index).collect()
+    }
+
+    fn apply_ignored_mobs(&mut self) {
+        let types = self.ignored_mob_types();
+        if let Some(analysis) = &mut self.live {
+            analysis.set_ignored_mobs(types.clone());
+        }
+        if let Some(replay) = &mut self.replay {
+            replay.analysis.set_ignored_mobs(types);
+        }
+    }
+
+    /// The mob types hit most recently, sent when they changed, each with its catalog entry.
+    fn publish_recent_mobs(&mut self) {
+        let recent = match (&self.replay, &self.live) {
+            (Some(replay), _) => replay.analysis.recent_mobs(),
+            (None, Some(live)) => live.recent_mobs(),
+            (None, None) => Vec::new(),
+        };
+        if recent == self.shown_mobs {
+            return;
+        }
+        let hit = recent
+            .iter()
+            .map(|mob| feed::HitMob {
+                mob_type: mob.mob_type,
+                mob: self.names.maps.mob(mob.mob_type).map(crate::services::mob_entry),
+                damage: mob.damage,
+                hits: mob.hits,
+            })
+            .collect();
+        self.shown_mobs = recent;
+        self.publish(FeedEvent::RecentMobs(Arc::new(hit)));
     }
 
     fn live_analysis(&mut self) -> &mut CaptureAnalysis {
@@ -754,7 +805,9 @@ impl Engine {
                 Ok(())
             })
             .map_err(|error| error.to_string())?;
-        self.replay = Some(Replay { analysis: CaptureAnalysis::new(Some(self.shared.sources.clone()), false), frames: Some(frames), cancel, reader: Some(reader), reply: true });
+        let mut analysis = CaptureAnalysis::new(Some(self.shared.sources.clone()), false);
+        analysis.set_ignored_mobs(self.ignored_mob_types());
+        self.replay = Some(Replay { analysis, frames: Some(frames), cancel, reader: Some(reader), reply: true });
         self.status = Status { state: "running", source: Source::Replay, library: Some(REPLAY_LIBRARY.into()), has_report: true, ..Status::idle() };
         self.publish_status();
         Ok(())
@@ -1037,6 +1090,8 @@ impl Engine {
     /// `MeterSession.Update` after the saves: the record when it changed, with the 30-second save. `force` answers a
     /// command, which always shows the record as it now is.
     fn publish_record(&mut self, force: bool) {
+        // Hits on an ignored mob change no total, so the list is checked here, on every publication, not with a snapshot.
+        self.publish_recent_mobs();
         let (source, since) = (self.status.source, self.shown.since);
         let Some(delta) = self.current().and_then(|analysis| analysis.combat_delta(since)) else {
             return self.publish_unavailable(force);

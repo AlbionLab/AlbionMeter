@@ -1851,6 +1851,134 @@
     "tier": 7,
     "enchantment": 4
    }
+  ],
+  "mobs": [
+   {
+    "index": 0,
+    "id": "T5_MOB_ROAMING_KEEPER_FANATIC_SPEAR_CHAMPION",
+    "name": "Mammoth Hunter",
+    "namePt": "Caçador de Mamutes",
+    "tier": 5,
+    "category": "champion",
+    "faction": "KEEPER"
+   },
+   {
+    "index": 4,
+    "id": "T5_MOB_EVENT_KEEPER_EARTHMOTHER_ELITE_BOSS",
+    "name": "Elite Bonecrusher Earthmother",
+    "namePt": "Mãe-terra Quebra-ossos de Elite",
+    "tier": 5,
+    "category": "boss",
+    "faction": "KEEPER"
+   },
+   {
+    "index": 18,
+    "id": "T5_MOB_TR_KEEPER_WITCH_BOSS",
+    "name": "Earthkeeper Oracle",
+    "namePt": "Oráculo Guarda-terra",
+    "tier": 5,
+    "category": "boss",
+    "faction": "TRACKING"
+   },
+   {
+    "index": 29,
+    "id": "T4_MOB_TR_HERETIC_SHADOWMASK_SUMMON",
+    "name": "Tainted Shadow",
+    "namePt": "Sombra Contaminada",
+    "tier": 4,
+    "category": "summon",
+    "faction": "SAVALON"
+   },
+   {
+    "index": 157,
+    "id": "MOB_TUTORIAL_DUMMY",
+    "name": "Training Dummy",
+    "namePt": "Boneco de treinamento",
+    "tier": 2,
+    "category": "standard",
+    "faction": "HERETIC"
+   },
+   {
+    "index": 159,
+    "id": "MOB_DUMMY",
+    "name": "Training Dummy",
+    "namePt": "Boneco de treinamento",
+    "tier": 2,
+    "category": "standard",
+    "faction": "dummy"
+   },
+   {
+    "index": 919,
+    "id": "T5_MOB_ROAMING_AVALON_TREASURE_MINION_STANDARD",
+    "name": "Avalonian Treasure Drone",
+    "namePt": "Drone de Tesouro Avaloniano",
+    "tier": 5,
+    "category": "standard",
+    "faction": "AVALON"
+   },
+   {
+    "index": 935,
+    "id": "MOB_TEST_AVALON_PIKEMAN",
+    "name": "Pathfinder Lancer",
+    "namePt": "Piqueiro Desbravador",
+    "tier": 6,
+    "category": "standard",
+    "faction": "ROAD"
+   },
+   {
+    "index": 936,
+    "id": "MOB_TEST_AVALON_BOWMAN",
+    "name": "Avalonian Archer",
+    "namePt": "Arqueira Avaloniana",
+    "tier": 4,
+    "category": "standard",
+    "faction": "ROAMING"
+   },
+   {
+    "index": 937,
+    "id": "MOB_TEST_AVALON_MAGE",
+    "name": "Pathfinder Great Mage",
+    "namePt": "Grande Mago Desbravador",
+    "tier": 4,
+    "category": "miniboss",
+    "faction": "ROAMING"
+   },
+   {
+    "index": 939,
+    "id": "MOB_TEST_AVALON_MAGE_BOSS",
+    "name": "Avalonian Archmage",
+    "namePt": "Arquimaga Avaloniana",
+    "tier": 6,
+    "category": "boss",
+    "faction": "AVALON"
+   },
+   {
+    "index": 941,
+    "id": "MOB_TEST_AVALON_KNIGHT",
+    "name": "Avalonian Knight",
+    "namePt": "Cavaleiro Avaloniano",
+    "tier": 4,
+    "category": "boss",
+    "faction": "ROAMING"
+   },
+   {
+    "index": 158,
+    "id": "MOB_TUTORIAL_DUMMY_FRIENDLY",
+    "name": "Healing Dummy",
+    "namePt": "Boneco de Cura",
+    "tier": 3,
+    "category": "standard",
+    "faction": "HERETIC"
+   },
+   {
+    "index": 5184,
+    "id": "T6_MOB_KEEPER_FANATIC_DRUID_VETERAN_BOSS",
+    "name": "Archdruid",
+    "namePt": "Arquidruida",
+    "tier": 6,
+    "category": "boss",
+    "faction": "KEEPER"
+   }
   ]
  },
  "storage": {
@@ -2181,6 +2309,63 @@
    "ui": {
     "view": "capture"
    }
+  },
+  "game-mobs": {
+   "ui": {
+    "view": "game",
+    "tab": "mobs"
+   },
+   "recentMobs": [
+    {
+     "mobType": 157,
+     "damage": 48210,
+     "hits": 61
+    },
+    {
+     "mobType": 939,
+     "damage": 1250000,
+     "hits": 420
+    },
+    {
+     "mobType": 5184,
+     "damage": 322000,
+     "hits": 90
+    },
+    {
+     "mobType": 99999,
+     "damage": 800,
+     "hits": 3
+    }
+   ]
+  },
+  "game-mobs-pt": {
+   "ui": {
+    "view": "game",
+    "tab": "mobs",
+    "language": "pt"
+   },
+   "recentMobs": [
+    {
+     "mobType": 157,
+     "damage": 48210,
+     "hits": 61
+    },
+    {
+     "mobType": 939,
+     "damage": 1250000,
+     "hits": 420
+    },
+    {
+     "mobType": 5184,
+     "damage": 322000,
+     "hits": 90
+    },
+    {
+     "mobType": 99999,
+     "damage": 800,
+     "hits": 3
+    }
+   ]
   }
  },
  "dungeons": [

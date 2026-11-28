@@ -78,6 +78,11 @@ pub struct DungeonCombatObservation {
 }
 
 impl DungeonCombatObservation {
+    /// The mob types whose damage taken a dungeon run does not count either.
+    pub fn set_ignored_mobs(&mut self, mobs: std::collections::HashSet<i32>) {
+        self.combat.set_ignored_mobs(mobs);
+    }
+
     pub fn new(sources: Option<Arc<CombatSourceCatalog>>) -> Self {
         Self {
             combat: CapturedCombatObservation::new(sources),

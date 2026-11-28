@@ -370,7 +370,7 @@ fn catalog() -> Catalog {
             tier: if index % 5 == 0 { None } else { Some((index % 8 + 1) as u8) },
         })
         .collect();
-    Catalog { game_version: Some("albiononline-linux-full-1.32.030.345319".into()), imported_at: Some("2026-11-20T18:04:00Z".into()), weapons, maps }
+    Catalog { game_version: Some("albiononline-linux-full-1.32.030.345319".into()), imported_at: Some("2026-11-20T18:04:00Z".into()), weapons, maps, mobs: Vec::new() }
 }
 
 fn devices() -> DeviceList {
@@ -504,7 +504,7 @@ impl MeterFeed for FakeFeed {
                         Command::ImportHistory(_) => {
                             publish(FeedEvent::HistoryMessage { text: "Imported 3 encounters and 1 dungeons.".into(), error: false });
                         }
-                        Command::Icon(_) | Command::InstallUpdate => {}
+                        Command::Icon(_) | Command::InstallUpdate | Command::IgnoreMobs(_) => {}
                     }
                     continue;
                 }

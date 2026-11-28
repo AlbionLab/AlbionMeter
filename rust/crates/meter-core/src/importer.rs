@@ -2,7 +2,7 @@
 
 use crate::catalog::{CombatItemDefinition, CombatSourceData, CombatSpellDefinition};
 use crate::cs::DateTimeOffset;
-use crate::maps::{IndexedWeaponDefinition, MapCatalogData, MapDefinition, WeaponDefinition};
+use crate::maps::{IndexedWeaponDefinition, MapCatalogData, MapDefinition, MobDefinition, WeaponDefinition};
 use cbc::cipher::block_padding::Pkcs7;
 use cbc::cipher::{BlockDecryptMut, KeyIvInit};
 use roxmltree::{Document, Node, ParsingOptions};
@@ -140,6 +140,7 @@ pub fn import_maps(world: &[u8], items: Option<&[u8]>, localization: Option<&[u8
         weapon_count: weapons.len() as i32,
         weapons: Some(weapons),
         indexed_weapons: Some(indexed),
+        mobs: None,
     })
 }
 
@@ -327,6 +328,77 @@ fn read_weapons(items: &[u8], localization: Option<&[u8]>) -> Result<Vec<WeaponD
             })
         })
         .collect()
+}
+
+/// Reads mobs.bin: every `Mob` in file order, its position being the type the server sends (`NewMob`), with its English
+/// and Portuguese names from localization.bin when given.
+pub fn import_mobs(mobs: &[u8], localization: Option<&[u8]>) -> Result<Vec<MobDefinition>> {
+    let text = open(mobs)?;
+    let document = parse(&text)?;
+    let root = document.root_element();
+    if !root.tag_name().name().eq_ignore_ascii_case("mobs") {
+        return Err(invalid("The selected mobs file is invalid."));
+    }
+    let definitions: Vec<Node> = children(root).filter(|m| m.tag_name().name().eq_ignore_ascii_case("mob")).collect();
+    // A mob without its own name tag uses @MOB_ and its unique name, as the client does.
+    let tag = |mob: Node| attribute(mob, "namelocatag").map(str::to_owned).unwrap_or_else(|| format!("@MOB_{}", attribute(mob, "uniquename").unwrap_or("")));
+    let keys: HashSet<String> = definitions.iter().map(|m| tag(*m)).collect();
+    let names = match localization {
+        Some(localization) => read_localized(localization, &keys)?,
+        None => HashMap::new(),
+    };
+    definitions
+        .iter()
+        .enumerate()
+        .map(|(index, mob)| {
+            let id = attribute(*mob, "uniquename").filter(|id| !blank(id)).ok_or_else(|| invalid("Missing mob identifier."))?;
+            let (name, name_pt) = names.get(&tag(*mob)).cloned().unwrap_or_else(|| (readable(id), None));
+            Ok(MobDefinition {
+                index: index as i32,
+                id: id.into(),
+                name,
+                name_pt,
+                tier: integer(attribute(*mob, "tier")),
+                category: attribute(*mob, "mobtypecategory").unwrap_or("standard").into(),
+                faction: attribute(*mob, "faction").unwrap_or("").into(),
+            })
+        })
+        .collect()
+}
+
+/// `T6_MOB_KEEPER_SPEAR_CHAMPION` → `Keeper Spear Champion`, for a mob the localization does not name.
+fn readable(id: &str) -> String {
+    let rest = id.split_once("_MOB_").map_or(id, |(_, rest)| rest);
+    rest.split('_')
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let lower = word.to_lowercase();
+            let mut letters = lower.chars();
+            letters.next().map(|first| first.to_uppercase().chain(letters).collect::<String>()).unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The English and (when present) Brazilian Portuguese text of each localization key asked for (`@MOB_…`).
+fn read_localized(localization: &[u8], keys: &HashSet<String>) -> Result<HashMap<String, (String, Option<String>)>> {
+    let text = open(localization)?;
+    let document = parse(&text)?;
+    let mut names = HashMap::new();
+    for unit in document.descendants().filter(|n| n.is_element() && n.tag_name().name() == "tu") {
+        let Some(key) = attribute(unit, "tuid").filter(|k| keys.contains(*k)) else { continue };
+        let text = |language: &str| {
+            children(unit)
+                .find(|t| t.tag_name().name() == "tuv" && t.attribute(("http://www.w3.org/XML/1998/namespace", "lang")).is_some_and(|lang| lang.eq_ignore_ascii_case(language)))
+                .and_then(|t| child(t, "seg"))
+                .map(|seg| seg.descendants().filter(Node::is_text).filter_map(|n| n.text()).collect::<String>())
+                .filter(|v| !blank(v))
+        };
+        if let Some(english) = text("EN-US") {
+            names.insert(key.to_owned(), (english, text("PT-BR")));
+        }
+    }
+    Ok(names)
 }
 
 fn read_names(localization: &[u8], ids: &HashSet<String>) -> Result<HashMap<String, String>> {

@@ -268,6 +268,10 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Some(dir) = options.screenshots {
         screenshots::schedule(&app, dir);
     }
+    // The mobs the player chose to ignore go to the meter before any capture counts.
+    if real {
+        controller.borrow_mut().restore_ignored_mobs(desktop::ignored_mobs());
+    }
     // The saved "keep on top" applies once the window exists (the winit window is created when the app shows it).
     if real && desktop::can_pin() && desktop::pinned() {
         let weak = Rc::downgrade(&controller);

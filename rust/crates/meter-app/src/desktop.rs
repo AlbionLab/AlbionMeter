@@ -70,6 +70,19 @@ pub fn can_pin() -> bool {
     !(cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty()))
 }
 
+/// The mobs (unique names) whose damage taken is not counted, as saved in settings.json.
+pub fn ignored_mobs() -> Vec<String> {
+    let saved = config_dir().map(|dir| read_json(&dir.join("settings.json")));
+    let list = saved.as_ref().and_then(|settings| settings.get("ignoredMobs")).and_then(|value| value.as_array());
+    list.map(|list| list.iter().filter_map(|id| id.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+pub fn save_ignored_mobs(mobs: &[String]) {
+    if let Some(dir) = config_dir() {
+        write_json(&dir.join("settings.json"), serde_json::Map::from_iter([("ignoredMobs".into(), mobs.into())]));
+    }
+}
+
 pub fn save_language(language: Language) {
     if let Some(dir) = config_dir() {
         write_json(&dir.join("settings.json"), serde_json::Map::from_iter([("language".into(), language.code().into())]));

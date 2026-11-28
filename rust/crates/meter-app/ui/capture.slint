@@ -71,6 +71,39 @@ component DiagnosticsPanel inherits Panel {
 }
 
 // web/src/CapturePanel.tsx: the capture method and interface, start/stop/replay, permission help and the decoder counters.
+// The capture method and interface, and the buttons that act on them: side by side, or stacked in a narrow window.
+component CaptureSelects inherits HorizontalLayout {
+    in property <bool> locked;
+    spacing: 8px;
+    horizontal-stretch: 1;
+    Select {
+        horizontal-stretch: 1;
+        enabled: !locked;
+        label: T.s("Capture method");
+        selected: CaptureState.method-index;
+        options: CaptureState.methods;
+        changed(value) => { CaptureState.method-changed(value); }
+    }
+    Select {
+        horizontal-stretch: 1;
+        enabled: !locked;
+        label: T.s("Capture interface");
+        selected: CaptureState.device-index;
+        placeholder: T.s("Select network interface");
+        options: CaptureState.devices;
+        changed(value) => { CaptureState.device-changed(value); }
+    }
+    Button { text: T.s("Refresh"); enabled: !locked; clicked => { CaptureState.refresh(); } }
+}
+
+component CaptureButtons inherits HorizontalLayout {
+    in property <bool> locked;
+    spacing: 8px;
+    Button { text: T.s("Start capture"); variant: "primary"; enabled: !locked && CaptureState.device != ""; clicked => { CaptureState.start(); } }
+    Button { text: T.s("Stop"); enabled: CaptureState.active && !CaptureState.stopping; clicked => { CaptureState.stop(); } }
+    Button { text: T.s("Replay capture"); enabled: !locked; clicked => { CaptureState.replay(); } }
+}
+
 export component CaptureView inherits VerticalLayout {
     private property <bool> locked: CaptureState.busy || CaptureState.active;
     private property <bool> columns: self.width > 1240px;
@@ -104,40 +137,23 @@ export component CaptureView inherits VerticalLayout {
                 }
             }
             Rectangle { height: 1px; background: Theme.border; }
-            HorizontalLayout {
+            if root.width > 900px: HorizontalLayout {
                 padding-left: 18px;
                 padding-right: 18px;
                 padding-top: 14px;
                 padding-bottom: 14px;
                 spacing: 16px;
-                HorizontalLayout {
-                    spacing: 8px;
-                    horizontal-stretch: 1;
-                    Select {
-                        horizontal-stretch: 1;
-                        enabled: !locked;
-                        label: T.s("Capture method");
-                        selected: CaptureState.method-index;
-                        options: CaptureState.methods;
-                        changed(value) => { CaptureState.method-changed(value); }
-                    }
-                    Select {
-                        horizontal-stretch: 1;
-                        enabled: !locked;
-                        label: T.s("Capture interface");
-                        selected: CaptureState.device-index;
-                        placeholder: T.s("Select network interface");
-                        options: CaptureState.devices;
-                        changed(value) => { CaptureState.device-changed(value); }
-                    }
-                    Button { text: T.s("Refresh"); enabled: !locked; clicked => { CaptureState.refresh(); } }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Button { text: T.s("Start capture"); variant: "primary"; enabled: !locked && CaptureState.device != ""; clicked => { CaptureState.start(); } }
-                    Button { text: T.s("Stop"); enabled: CaptureState.active && !CaptureState.stopping; clicked => { CaptureState.stop(); } }
-                    Button { text: T.s("Replay capture"); enabled: !locked; clicked => { CaptureState.replay(); } }
-                }
+                CaptureSelects { locked: locked; horizontal-stretch: 1; }
+                CaptureButtons { locked: locked; }
+            }
+            if root.width <= 900px: VerticalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 10px;
+                CaptureSelects { locked: locked; }
+                CaptureButtons { locked: locked; alignment: start; }
             }
             if CaptureState.devices-error != "": Text {
                 x: 18px;

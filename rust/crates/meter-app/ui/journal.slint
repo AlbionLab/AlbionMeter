@@ -720,13 +720,10 @@ component Inspector inherits Rectangle {
                     changed(value) => { JournalState.order-changed(value); }
                 }
             }
+            // Damage or healing is the chart's own toggle above, which the analysis follows: no second toggle here.
             Row {
-                Segmented {
-                    min-height: 27px;
-                    SegButton { height: 23px; pad: 8px; text: T.s("Damage"); active: JournalState.inspector-metric == "damage"; clicked => { JournalState.inspector-metric-changed("damage"); } }
-                    SegButton { height: 23px; pad: 8px; text: T.s("Healing"); active: JournalState.inspector-metric == "healing"; clicked => { JournalState.inspector-metric-changed("healing"); } }
-                }
                 TextField {
+                    colspan: 2;
                     h: 27px;
                     text: JournalState.inspector-search;
                     placeholder: T.s("Find a player…");

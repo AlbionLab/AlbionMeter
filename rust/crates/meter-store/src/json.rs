@@ -58,6 +58,42 @@ fn write_into<T: Serialize + ?Sized, F: Formatter>(value: &T, formatter: CsForma
 /// .NET Core 3.0+ `double.ToString("R")`: shortest round-trip digits, scientific when the decimal point is more than
 /// 15 places right of the first digit or more than 3 left of it.
 pub fn format_double(value: f64) -> String {
+    let mut digits = IntegralDigits::default();
+    match integral(value, &mut digits) {
+        Some(text) => text.into(),
+        None => format_fractional(value),
+    }
+}
+
+/// Room for the sign and the 15 digits of an integer under 1e15.
+type IntegralDigits = [u8; 16];
+
+/// A zero, or an integer under 1e15 in magnitude, written from its digits: its shortest round-trip form is the integer
+/// itself (at most 15 significant digits, never scientific), so the formatting machinery below is skipped for the
+/// numbers a snapshot is mostly made of (counts, damage, timeline totals). Fractions, NaN and infinities return None.
+fn integral(value: f64, digits: &mut IntegralDigits) -> Option<&str> {
+    if value == 0.0 {
+        return Some(if value.is_sign_negative() { "-0" } else { "0" });
+    }
+    if value.fract() != 0.0 || value.abs() >= 1e15 {
+        return None;
+    }
+    let mut magnitude = value.abs() as u64;
+    let mut start = digits.len();
+    while magnitude > 0 {
+        start -= 1;
+        digits[start] = b'0' + (magnitude % 10) as u8;
+        magnitude /= 10;
+    }
+    if value < 0.0 {
+        start -= 1;
+        digits[start] = b'-';
+    }
+    Some(std::str::from_utf8(&digits[start..]).expect("ASCII digits"))
+}
+
+/// [`format_double`] for a value that is not an integer under 1e15.
+fn format_fractional(value: f64) -> String {
     if value == 0.0 {
         return if value.is_sign_negative() { "-0".into() } else { "0".into() };
     }
@@ -118,7 +154,11 @@ impl<F: Formatter> Formatter for CsFormatter<F> {
     );
 
     fn write_f64<W: ?Sized + Write>(&mut self, writer: &mut W, value: f64) -> io::Result<()> {
-        writer.write_all(format_double(value).as_bytes())
+        let mut digits = IntegralDigits::default();
+        match integral(value, &mut digits) {
+            Some(text) => writer.write_all(text.as_bytes()),
+            None => writer.write_all(format_fractional(value).as_bytes()),
+        }
     }
 
     fn write_f32<W: ?Sized + Write>(&mut self, writer: &mut W, value: f32) -> io::Result<()> {
@@ -213,6 +253,43 @@ mod tests {
         for (value, text) in [(1.0 / 3.0, "0.3333333333333333"), (2.0f64.powi(60), "1.152921504606847E+18"), (5e-324, "5E-324"), (f64::MAX, "1.7976931348623157E+308")] {
             assert_eq!(format_double(value), text, "{value}");
         }
+    }
+
+    /// Every value's text from the digit fast path (where it applies) equals the general path's: zeros, integers
+    /// either side of the 1e15 limit, negatives, the largest exact integers, and random mixtures.
+    #[test]
+    #[allow(clippy::excessive_precision)] // the exact double again
+    fn integral_fast_path_matches_the_general_formatting() {
+        let mut values: Vec<f64> = vec![
+            0.0, -0.0, 1.0, -1.0, 9.0, 10.0, 99.0, 100.0, 12345.0, -12345.0, 1e14, -1e14, 999_999_999_999_999.0, -999_999_999_999_999.0,
+            1e15, -1e15, 1e15 + 2.0, 1e16, 2f64.powi(53), 2f64.powi(52) + 1.0, 4_503_599_627_370_496.0, 0.5, -0.5, 1.5, 2.5, 0.1, 1e-7, 5e-324,
+            f64::MAX, f64::MIN, f64::MIN_POSITIVE, f64::EPSILON, 161806.428955078125, 123456789012345.6, 7201.0, 2481715.0, 604.395184,
+        ];
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        for _ in 0..200_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let magnitude = [10.0, 1e3, 1e6, 1e9, 1e12, 1e15, 1e16][(state >> 48) as usize % 7];
+            let value = ((state % 1_000_003) as f64 / 1_000_003.0 * magnitude).round();
+            values.push(if state & 1 == 0 { value } else { -value });
+            // Fractions too, so the fall back to the general path is exercised on both sides of the limit.
+            values.push(value + 0.25);
+        }
+        let mut fast = 0;
+        for value in values {
+            let mut digits = IntegralDigits::default();
+            let general = format_fractional(value);
+            if let Some(text) = integral(value, &mut digits) {
+                fast += 1;
+                assert_eq!(text, general, "{value:e}");
+            }
+            assert_eq!(format_double(value), general, "{value:e}");
+        }
+        assert!(fast > 100_000, "the fast path was taken ({fast})");
+        // serde_json writes non-finite numbers as null; the fast path declines them as the general path always did.
+        let mut digits = IntegralDigits::default();
+        assert!(integral(f64::NAN, &mut digits).is_none() && integral(f64::INFINITY, &mut digits).is_none() && integral(f64::NEG_INFINITY, &mut digits).is_none());
     }
 
     #[test]

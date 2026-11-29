@@ -1,5 +1,6 @@
 use meter_store::{json, local_capture_files, CaptureSettings, CharacterContextStore, EncounterStore, LISTED_ENCOUNTERS, RETAINED_ENCOUNTERS};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 mod common;
 use common::{snapshot, TempDir};
@@ -114,4 +115,35 @@ fn capture_settings_and_recordings() {
     std::fs::write(captures.join("d.pcap"), [0u8; 24]).unwrap();
     let files: Vec<String> = local_capture_files(&captures).iter().map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect();
     assert_eq!(files, ["a.pcap", "c.pcap"]);
+}
+
+/// Naming a player rewrites the record it was seen in and the records started since the day before it was observed;
+/// a record from long before, even one whose text has the member id, is left as it is (it cannot be the same player).
+#[test]
+fn naming_a_player_rewrites_only_the_records_of_its_time() {
+    use meter_store::{DateTimeOffset, IdentitySighting, KnownCharacter, UnidentifiedPlayer};
+    let directory = TempDir::new("window");
+    let store = EncounterStore::open(directory.path(), false).unwrap();
+    let member = "unidentified:9:1";
+    let with_member = |id: &str, started_at: &str| {
+        let mut record = snapshot(id, started_at, 10.0);
+        record["members"][0]["id"] = member.into();
+        record["members"][0]["name"] = "Player 9".into();
+        record["timeline"][0]["damage"] = json!({member: 10.0});
+        record
+    };
+    for (id, started_at) in [("long-ago", "2026-01-01T10:00:00+00:00"), ("seen-in", "2025-12-01T10:00:00+00:00"), ("same-day", "2026-06-10T09:00:00+00:00"), ("day-before", "2026-06-09T14:00:00+00:00")] {
+        store.save(&with_member(id, started_at), false).unwrap();
+    }
+    let character = uuid::Uuid::from_u128(9);
+    let characters = HashMap::from([(character, KnownCharacter { name: "Niner".into(), equipment: None, skills: None })]);
+    let observed = DateTimeOffset::parse("2026-06-10T13:00:00+00:00").unwrap().unix_microseconds();
+    let player = UnidentifiedPlayer { member_id: member.into(), record_id: Some("seen-in".into()), object_id: 9, equipment: None, candidates: vec![], timestamp: observed, skills: None, visit: Some("v".into()) };
+    let sighting = IdentitySighting { character_id: character, object_id: 9, visit: "v".into(), timestamp: observed, method: "chat".into() };
+    let resolved = store.observe_identities(&characters, [&player], [&sighting]).unwrap();
+    assert_eq!(resolved.len(), 1);
+    for (id, renamed) in [("long-ago", false), ("seen-in", true), ("same-day", true), ("day-before", true)] {
+        let text = store.get(id).unwrap().unwrap();
+        assert_eq!(text.contains("Niner") && text.contains(&character.to_string()) && !text.contains(member), renamed, "{id}: {text}");
+    }
 }

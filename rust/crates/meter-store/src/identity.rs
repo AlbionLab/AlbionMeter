@@ -356,13 +356,35 @@ fn contribution(member: &Value) -> f64 {
     member.get("damage").and_then(Value::as_f64).unwrap_or_default() + member.get("healing").and_then(Value::as_f64).unwrap_or_default()
 }
 
-/// Rewrites every encounter and dungeon run whose JSON mentions the member, when `change` changed it.
+/// How far before a player was first observed a record may have started and still mention it: a member id lives
+/// for one capture, and no record (an encounter kept paused overnight, a dungeon run) spans more than this.
+const RECORD_WINDOW_TICKS: i64 = 24 * 60 * 60 * 10_000_000;
+
+/// Rewrites every encounter and dungeon run whose JSON mentions the member, when `change` changed it. Only the
+/// records that can mention it are read: the one the player was recorded in and those started since a day before it
+/// was first observed; a member the evidence does not know is looked for in every record.
 fn update_records(connection: &Connection, member: &str, mut change: impl FnMut(&mut Value) -> bool) -> Result<()> {
+    let observed: Option<(Option<String>, String)> = connection
+        .query_row("SELECT record_id, observed_at FROM unidentified_players WHERE member_id = $member", [member], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let (record, since) = match observed {
+        Some((record, observed)) => match DateTimeOffset::parse(&observed) {
+            Some(observed) => (record, Some(DateTimeOffset { utc_ticks: observed.utc_ticks - RECORD_WINDOW_TICKS, offset_minutes: 0 }.to_round_trip())),
+            None => (record, None),
+        },
+        None => (None, None),
+    };
     for table in ["encounters", "dungeon_runs"] {
         let mut updates = Vec::new();
         {
-            let mut select = connection.prepare(&format!("SELECT id, snapshot FROM {table} WHERE instr(snapshot, $member) > 0"))?;
-            for row in select.query_map([member], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))? {
+            // `started_at` is `ToString("O")`, which orders as text (an offset other than +00:00 is within the window).
+            let scope = if since.is_some() { "(id = $record OR started_at >= $since) AND " } else { "" };
+            let mut select = connection.prepare(&format!("SELECT id, snapshot FROM {table} WHERE {scope}instr(snapshot, $member) > 0"))?;
+            let parameters: Vec<&dyn rusqlite::ToSql> = match &since {
+                Some(since) => vec![&record, since, &member],
+                None => vec![&member],
+            };
+            for row in select.query_map(parameters.as_slice(), |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))? {
                 let (id, json) = row?;
                 if let Ok(mut node) = serde_json::from_str::<Value>(&json)
                     && change(&mut node)
@@ -510,21 +532,24 @@ fn rekey(node: &mut Value, from: &str, to: &str) {
         Value::Object(item) => {
             let keys: Vec<String> = item.keys().cloned().collect();
             for key in keys {
-                let original = item[&key].clone();
+                // C# re-adds the value it read before replacing a string value, so a key and its string value both
+                // naming the member keep the old value: only a string value is copied, before it is replaced.
+                let mut original = None;
                 match item.get_mut(&key) {
                     Some(Value::String(text)) => {
                         if let Some(replaced) = replace(text, from, to) {
-                            *text = replaced;
+                            original = Some(std::mem::replace(text, replaced));
                         }
                     }
                     Some(value) if !value.is_null() => rekey(value, from, to),
                     _ => {}
                 }
                 if let Some(renamed) = replace(&key, from, to) {
-                    // C# re-adds the value it read before replacing a string value, so a key and its string value
-                    // both naming the member keep the old value.
                     let value = item.shift_remove(&key).expect("key present");
-                    item.insert(renamed, if original.is_string() { original } else { value });
+                    item.insert(renamed, match original {
+                        Some(original) => Value::String(original),
+                        None => value,
+                    });
                 }
             }
         }

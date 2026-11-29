@@ -43,7 +43,7 @@ export component AppWindow inherits Window {
     VerticalLayout {
         Header { }
         if loading: AppLoading { vertical-stretch: 1; }
-        if !loading: scroll := ScrollView {
+        if !loading && Shell.view != "journal": scroll := ScrollView {
             vertical-stretch: 1;
             content-width: self.visible-width;
             content-height: content.preferred-height;
@@ -61,8 +61,18 @@ export component AppWindow inherits Window {
                 if Shell.view == "meter": MeterView { }
                 if Shell.view == "capture": CaptureView { }
                 if Shell.view == "game": GameView { }
-                if Shell.view == "journal": JournalView { }
             }
+        }
+        if !loading && Shell.view == "journal": VerticalLayout {
+            vertical-stretch: 1;
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-top: 18px;
+            padding-bottom: 18px;
+            spacing: 14px;
+            if Shell.error != "": Banner { text: Shell.error; action: T.s("Dismiss"); act => { Shell.dismiss-error(); } }
+            if MeterState.notice-failed || MeterState.notice-pending != "": CaptureNotice { open-capture => { Shell.open("capture"); } }
+            JournalView { vertical-stretch: 1; }
         }
     }
     UpdateToast {

@@ -63,7 +63,12 @@ pub fn apply_after_layout(app: &AppWindow, ui: &fixture::Ui) {
         app.global::<JournalState>().invoke_key(ui.key.as_str().into(), false);
     }
     if ui.scroll > 0.0 {
-        app.global::<Shell>().set_scroll_y(-ui.scroll);
+        // The journal scrolls the chosen run's pane, apart from the rest of the window.
+        if ui.view == "journal" {
+            app.global::<JournalState>().set_detail_y(-ui.scroll);
+        } else {
+            app.global::<Shell>().set_scroll_y(-ui.scroll);
+        }
     }
     if ui.copy_menu {
         app.global::<MeterState>().set_copy_menu(true);

@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Shell } from "state.slint";
 import { CopyButton } from "copy.slint";
@@ -5,8 +6,8 @@ import { T } from "i18n.slint";
 import { Icon, Icons } from "icons.slint";
 import { Button, Segmented, SegButton, Select, SelectOption, Panel, PanelHeading, StatCard, StatusPill, Eyebrow, Banner, TextField, ShareBar, ItemIcon, CountBadge } from "widgets.slint";
 
-// web/src/Library.tsx DungeonJournal, Timeline.tsx, TimelineInspector.tsx, DungeonLoadout.tsx and HistoryTransfer.tsx.
-// That screen is English only in the web UI too.
+// web/src/Library.tsx DungeonJournal, Timeline.tsx, TimelineInspector.tsx, DungeonLoadout.tsx and HistoryTransfer.tsx,
+// laid out like the AlbionLab site: the runs in a sidebar that scrolls on its own, the chosen run beside it.
 
 export struct RunRow {
     id: string,
@@ -125,6 +126,8 @@ export struct ProgressionRow {
 
 export global JournalState {
     in property <[RunRow]> runs;
+    // How far the chosen run's pane is scrolled (it scrolls apart from the runs list).
+    in-out property <length> detail-y;
     in property <string> list-note;
     in property <string> error;
     in property <bool> has-run;
@@ -259,37 +262,65 @@ component RunEntry inherits Rectangle {
             spacing: 4px;
             alignment: start;
             Text { text: run.damage; color: Theme.text-2; font-family: Theme.mono; font-size: 11px; font-weight: 600; }
-            Text { text: "dmg"; color: Theme.muted; font-size: 11px; }
+            Text { text: T.s("dmg"); color: Theme.muted; font-size: 11px; }
             Text { text: run.healing; color: Theme.text-2; font-family: Theme.mono; font-size: 11px; font-weight: 600; }
-            Text { text: "heal"; color: Theme.muted; font-size: 11px; }
+            Text { text: T.s("heal"); color: Theme.muted; font-size: 11px; }
         }
         Text { text: run.started; color: Theme.muted; font-size: 11px; }
     }
     touch := TouchArea { mouse-cursor: pointer; clicked => { JournalState.select-run(run.id); } }
 }
 
-component RunList inherits Panel {
-    min-height: column.preferred-height;
-    column := VerticalLayout {
-        PanelHeading { title: "Runs"; count: JournalState.runs.length; }
+component HistoryTransfer inherits VerticalLayout {
+    padding: 10px;
+    spacing: 8px;
+    HorizontalLayout {
+        spacing: 8px;
+        Button { horizontal-stretch: 1; text: T.s(JournalState.exporting ? "Exporting…" : "Export history"); enabled: !JournalState.exporting; clicked => { JournalState.export-history(); } }
+        Button { horizontal-stretch: 1; text: T.s(JournalState.importing ? "Importing…" : "Import history"); enabled: !JournalState.importing; clicked => { JournalState.import-history(); } }
+    }
+    if JournalState.transfer-message != "" && JournalState.transfer-error: Banner { text: JournalState.transfer-message; action: "×"; act => { JournalState.dismiss-transfer(); } }
+    if JournalState.transfer-message != "" && !JournalState.transfer-error: Rectangle {
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: Theme.radius-sm;
+        background: Theme.surface-2;
+        min-height: result.preferred-height;
+        result := HorizontalLayout {
+            padding: 10px;
+            spacing: 8px;
+            Text { text: JournalState.transfer-message; color: Theme.text-2; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1; }
+            Text { text: "×"; color: Theme.text-2; TouchArea { mouse-cursor: pointer; clicked => { JournalState.dismiss-transfer(); } } }
+        }
+    }
+}
+
+component RunSidebar inherits Panel {
+    VerticalLayout {
+        PanelHeading { title: T.s("Runs"); count: JournalState.runs.length; }
+        Rectangle { height: 1px; background: Theme.border; }
         if JournalState.error != "": HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-top: 14px;
+            padding: 14px;
             Text { text: JournalState.error; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
         }
         if JournalState.runs.length == 0: HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-top: 14px;
-            padding-bottom: 14px;
+            padding: 14px;
             Text { text: JournalState.list-note; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
         }
-        VerticalLayout {
-            padding: 8px;
-            spacing: 6px;
-            for run in JournalState.runs: RunEntry { run: run; }
+        list := ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: rows.preferred-height;
+            rows := VerticalLayout {
+                width: list.visible-width;
+                padding: 8px;
+                spacing: 6px;
+                alignment: start;
+                for run in JournalState.runs: RunEntry { run: run; }
+            }
         }
+        Rectangle { height: 1px; background: Theme.border; }
+        HistoryTransfer { }
     }
 }
 
@@ -315,7 +346,30 @@ component FloorTabButton inherits Rectangle {
     touch := TouchArea { mouse-cursor: pointer; clicked => { JournalState.select-floor(tab.number); } }
 }
 
+component RunTitle inherits VerticalLayout {
+    spacing: 6px;
+    Eyebrow { text: JournalState.run-name.to-uppercase(); }
+    Text { text: JournalState.run-title; color: Theme.text; font-size: 22px; font-weight: 600; letter-spacing: -0.44px; }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        StatusPill { status: JournalState.run-status; }
+        Text { text: JournalState.run-meta; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
+    }
+}
+
+component RunActions inherits HorizontalLayout {
+    callback open-details();
+    spacing: 8px;
+    Button { y: 0; text: T.s(JournalState.exporting ? "Exporting…" : "Export dungeon"); enabled: !JournalState.exporting; clicked => { JournalState.export-run(); } }
+    Button { y: 0; text: T.s(JournalState.link-copied ? "Link copied" : "Copy link"); tooltip: T.s("Copy a link to this run"); clicked => { JournalState.copy-link(); } }
+    if JournalState.has-totals: Button { y: 0; text: T.s("Open combat details"); clicked => { root.open-details(); } }
+}
+
 component RunHero inherits Panel {
+    callback open-details();
+    // The actions sit beside the name when there is room, under it otherwise.
+    private property <bool> tight: root.width < 900px;
     min-height: column.preferred-height;
     Rectangle {
         x: parent.width - self.width / 2;
@@ -325,32 +379,23 @@ component RunHero inherits Panel {
         background: @radial-gradient(circle, #f08a2414 0%, #f08a2400 60%);
     }
     column := VerticalLayout {
-        HorizontalLayout {
+        if !tight: HorizontalLayout {
             padding-left: 18px;
             padding-right: 18px;
             padding-top: 18px;
             padding-bottom: 14px;
             spacing: 14px;
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 6px;
-                Eyebrow { text: JournalState.run-name.to-uppercase(); }
-                Text { text: JournalState.run-title; color: Theme.text; font-size: 22px; font-weight: 600; letter-spacing: -0.44px; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    StatusPill { status: JournalState.run-status; }
-                    Text { text: JournalState.run-meta; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
-                }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: end;
-                Button { y: 0; text: JournalState.exporting ? "Exporting…" : "Export dungeon"; enabled: !JournalState.exporting; clicked => { JournalState.export-run(); } }
-                Button { y: 0; text: JournalState.link-copied ? "Link copied" : "Copy link"; tooltip: "Copy a link to this run"; clicked => { JournalState.copy-link(); } }
-                // React opens the run's /combat path, which the journal shows as the same page: here it scrolls to the chart.
-                if JournalState.has-totals: Button { y: 0; text: "Open combat details"; clicked => { Shell.scroll-y = -560px; } }
-            }
+            RunTitle { horizontal-stretch: 1; }
+            RunActions { alignment: end; open-details => { root.open-details(); } }
+        }
+        if tight: VerticalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: 18px;
+            padding-bottom: 14px;
+            spacing: 12px;
+            RunTitle { }
+            RunActions { alignment: start; open-details => { root.open-details(); } }
         }
         Rectangle {
             background: #0000001a;
@@ -476,7 +521,7 @@ component Timeline inherits Rectangle {
             Text { text: JournalState.empty-title; color: Theme.text-2; font-size: 13px; font-weight: 600; horizontal-alignment: center; }
             Text { text: JournalState.empty-text; color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
         }
-        if JournalState.no-players: Text { text: "Select a player below the chart."; color: Theme.text-2; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+        if JournalState.no-players: Text { text: T.s("Select a player below the chart."); color: Theme.text-2; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
         TouchArea {
             enabled: JournalState.can-inspect;
             mouse-cursor: JournalState.can-inspect ? crosshair : default;
@@ -489,7 +534,7 @@ component Timeline inherits Rectangle {
     if JournalState.can-inspect: Text {
         x: 4px;
         y: plot.y + plot.height + 5px;
-        text: "Click or drag to inspect an interval · Arrow keys move the cursor";
+        text: T.s("Click or drag to inspect an interval · Arrow keys move the cursor");
         color: Theme.muted;
         font-size: 11px;
     }
@@ -514,7 +559,7 @@ component Timeline inherits Rectangle {
         padding-left: 14px;
         padding-right: 14px;
         spacing: 12px;
-        Text { text: "Earlier"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+        Text { text: T.s("Earlier"); color: Theme.muted; font-size: 12px; vertical-alignment: center; }
         track := Rectangle {
             horizontal-stretch: 1;
             Rectangle { height: 3px; border-radius: 1.5px; background: Theme.surface-3; }
@@ -541,7 +586,7 @@ component Timeline inherits Rectangle {
             }
         }
         Text {
-            text: "Latest";
+            text: T.s("Latest");
             color: JournalState.latest ? Theme.accent : Theme.muted;
             font-size: 12px;
             vertical-alignment: center;
@@ -573,8 +618,8 @@ component InspectorRow inherits VerticalLayout {
                 HorizontalLayout {
                     spacing: 6px;
                     alignment: start;
-                    Text { text: "D " + player.damage; color: Theme.muted; font-size: 9px; }
-                    Text { text: "H " + player.healing; color: Theme.muted; font-size: 9px; }
+                    Text { text: T.s("D ") + player.damage; color: Theme.muted; font-size: 9px; }
+                    Text { text: T.s("H ") + player.healing; color: Theme.muted; font-size: 9px; }
                     Text { text: player.rate; color: Theme.muted; font-size: 9px; }
                 }
             }
@@ -612,7 +657,7 @@ component InspectorRow inherits VerticalLayout {
             }
             Text { text: item.value; color: Theme.text; font-size: 10px; font-weight: 700; vertical-alignment: center; }
         }
-        if player.items.length == 0: Text { text: "No attributed source items in this interval."; color: Theme.muted; font-size: 10px; }
+        if player.items.length == 0: Text { text: T.s("No attributed source items in this interval."); color: Theme.muted; font-size: 10px; }
     }
     Rectangle { height: 1px; background: Theme.border; }
 }
@@ -634,10 +679,10 @@ component Inspector inherits Rectangle {
             VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 3px;
-                Text { text: "Interval analysis"; color: Theme.text; font-size: 11px; font-weight: 700; }
+                Text { text: T.s("Interval analysis"); color: Theme.text; font-size: 11px; font-weight: 700; }
                 Text { text: JournalState.interval; color: Theme.muted; font-size: 10px; }
             }
-            Button { text: "↦"; h: 24px; pad: 8px; tooltip: "Follow latest interval"; y: (parent.height - self.height) / 2; clicked => { JournalState.key("Escape", false); } }
+            Button { text: "↦"; h: 24px; pad: 8px; tooltip: T.s("Follow latest interval"); y: (parent.height - self.height) / 2; clicked => { JournalState.key("Escape", false); } }
         }
         Rectangle { height: 1px; background: Theme.border; }
         GridLayout {
@@ -650,31 +695,31 @@ component Inspector inherits Rectangle {
                 Select {
                     height: 27px;
                     min-w: 0px;
-                    label: "Analysis scope";
+                    label: T.s("Analysis scope");
                     selected: JournalState.scope-index;
-                    options: [{ value: "interval", label: "Selected interval" }, { value: "record", label: "Entire record" }];
+                    options: [{ value: "interval", label: T.s("Selected interval") }, { value: "record", label: T.s("Entire record") }];
                     changed(value) => { JournalState.scope-changed(value); }
                 }
                 Select {
                     height: 27px;
                     min-w: 0px;
-                    label: "Sort analysis";
+                    label: T.s("Sort analysis");
                     selected: JournalState.order-index;
-                    options: [{ value: "damage", label: "Highest damage" }, { value: "healing", label: "Highest healing" }, { value: "name", label: "Player name" }, { value: "party", label: "Party order" }];
+                    options: [{ value: "damage", label: T.s("Highest damage") }, { value: "healing", label: T.s("Highest healing") }, { value: "name", label: T.s("Player name") }, { value: "party", label: T.s("Party order") }];
                     changed(value) => { JournalState.order-changed(value); }
                 }
             }
             Row {
                 Segmented {
                     min-height: 27px;
-                    SegButton { height: 23px; pad: 8px; text: "Damage"; active: JournalState.inspector-metric == "damage"; clicked => { JournalState.inspector-metric-changed("damage"); } }
-                    SegButton { height: 23px; pad: 8px; text: "Healing"; active: JournalState.inspector-metric == "healing"; clicked => { JournalState.inspector-metric-changed("healing"); } }
+                    SegButton { height: 23px; pad: 8px; text: T.s("Damage"); active: JournalState.inspector-metric == "damage"; clicked => { JournalState.inspector-metric-changed("damage"); } }
+                    SegButton { height: 23px; pad: 8px; text: T.s("Healing"); active: JournalState.inspector-metric == "healing"; clicked => { JournalState.inspector-metric-changed("healing"); } }
                 }
                 TextField {
                     h: 27px;
                     text: JournalState.inspector-search;
-                    placeholder: "Find a player…";
-                    label: "Find player in analysis";
+                    placeholder: T.s("Find a player…");
+                    label: T.s("Find player in analysis");
                     edited(value) => { JournalState.inspector-search-changed(value); }
                 }
             }
@@ -699,14 +744,14 @@ component Inspector inherits Rectangle {
                 padding-right: 9px;
                 alignment: start;
                 for player in JournalState.inspector: InspectorRow { player: player; }
-                if JournalState.inspector.length == 0: Text { text: "No players match this search."; color: Theme.muted; font-size: 11px; }
+                if JournalState.inspector.length == 0: Text { text: T.s("No players match this search."); color: Theme.muted; font-size: 11px; }
             }
         }
         Rectangle { height: 1px; background: Theme.border; }
         HorizontalLayout {
             padding-left: 10px;
             height: 24px;
-            Text { text: "← → Move cursor · Expand a player to inspect items"; color: Theme.muted; font-size: 9px; vertical-alignment: center; }
+            Text { text: T.s("← → Move cursor · Expand a player to inspect items"); color: Theme.muted; font-size: 9px; vertical-alignment: center; }
         }
     }
 }
@@ -734,21 +779,21 @@ component LoadoutTable {
             padding-top: 10px;
             padding-right: 14px;
             alignment: end;
-            Button { text: JournalState.loadout-all ? "Collapse all" : "Expand all"; clicked => { JournalState.toggle-loadout-all(); } }
+            Button { text: T.s(JournalState.loadout-all ? "Collapse all" : "Expand all"); clicked => { JournalState.toggle-loadout-all(); } }
         }
         Rectangle {
             height: 37px;
             HorizontalLayout {
                 padding-left: 30px;
                 padding-right: 14px;
-                Th { horizontal-stretch: 2.6; min-width: 0px; preferred-width: 0px; text: "PLAYER / ITEM"; }
-                Th { width: 80px; text: "SLOT"; }
-                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: "DAMAGE"; horizontal-alignment: right; }
-                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: "    SHARE"; }
-                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: "DPS"; horizontal-alignment: right; }
-                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: "HEALING"; horizontal-alignment: right; }
-                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: "    SHARE"; }
-                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: "HPS"; horizontal-alignment: right; }
+                Th { horizontal-stretch: 2.6; min-width: 0px; preferred-width: 0px; text: T.s("PLAYER / ITEM"); }
+                Th { width: 80px; text: T.s("SLOT"); }
+                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("DAMAGE"); horizontal-alignment: right; }
+                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("    SHARE"); }
+                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("DPS"); horizontal-alignment: right; }
+                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("HEALING"); horizontal-alignment: right; }
+                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("    SHARE"); }
+                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("HPS"); horizontal-alignment: right; }
             }
             Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
         }
@@ -801,14 +846,14 @@ component FloorsTable {
             HorizontalLayout {
                 padding-left: 14px;
                 padding-right: 14px;
-                Th { width: 100px; text: "FLOOR"; }
-                Th { width: 220px; text: "MAP"; }
-                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: "TIME"; horizontal-alignment: right; }
-                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: "DAMAGE"; horizontal-alignment: right; }
-                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: "PARTY DPS"; horizontal-alignment: right; }
-                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: "HEALING"; horizontal-alignment: right; }
-                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: "PARTY HPS"; horizontal-alignment: right; }
-                Th { width: 180px; text: "    SHARE OF DUNGEON"; }
+                Th { width: 100px; text: T.s("FLOOR"); }
+                Th { width: 220px; text: T.s("MAP"); }
+                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("TIME"); horizontal-alignment: right; }
+                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("DAMAGE"); horizontal-alignment: right; }
+                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("PARTY DPS"); horizontal-alignment: right; }
+                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("HEALING"); horizontal-alignment: right; }
+                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("PARTY HPS"); horizontal-alignment: right; }
+                Th { width: 180px; text: T.s("    SHARE OF DUNGEON"); }
             }
             Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
         }
@@ -848,14 +893,14 @@ component ProgressionTable {
             padding-top: 10px;
             padding-right: 14px;
             alignment: end;
-            Button { text: JournalState.progression-all ? "Collapse all" : "Expand all"; clicked => { JournalState.toggle-progression-all(); } }
+            Button { text: T.s(JournalState.progression-all ? "Collapse all" : "Expand all"); clicked => { JournalState.toggle-progression-all(); } }
         }
         Rectangle {
             height: 37px;
             HorizontalLayout {
                 padding-left: 30px;
                 padding-right: 14px;
-                Th { horizontal-stretch: name-stretch; min-width: 0px; preferred-width: 0px; text: "PLAYER / ITEM"; }
+                Th { horizontal-stretch: name-stretch; min-width: 0px; preferred-width: 0px; text: T.s("PLAYER / ITEM"); }
                 for head in JournalState.progression-heads: Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: head; horizontal-alignment: right; }
             }
             Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
@@ -910,64 +955,40 @@ component Section inherits Panel {
 }
 
 // HistoryTransfer.tsx: export every record, or import an exported file.
-component HistoryTransfer inherits VerticalLayout {
-    spacing: 10px;
-    // .history-transfer { margin-bottom: 12px }
-    padding-bottom: 12px;
-    HorizontalLayout {
-        alignment: end;
-        spacing: 8px;
-        Button { text: JournalState.exporting ? "Exporting…" : "Export history"; enabled: !JournalState.exporting; clicked => { JournalState.export-history(); } }
-        Button { text: JournalState.importing ? "Importing…" : "Import history"; enabled: !JournalState.importing; clicked => { JournalState.import-history(); } }
-    }
-    if JournalState.transfer-message != "" && JournalState.transfer-error: Banner { text: JournalState.transfer-message; action: "×"; act => { JournalState.dismiss-transfer(); } }
-    if JournalState.transfer-message != "" && !JournalState.transfer-error: Rectangle {
-        border-width: 1px;
-        border-color: Theme.border;
-        background: Theme.surface;
-        min-height: result.preferred-height;
-        result := HorizontalLayout {
-            padding: 12px;
-            spacing: 8px;
-            Text { text: JournalState.transfer-message; color: Theme.text-2; font-size: 13px; wrap: word-wrap; horizontal-stretch: 1; }
-            Text { text: "×"; color: Theme.text-2; TouchArea { mouse-cursor: pointer; clicked => { JournalState.dismiss-transfer(); } } }
-        }
-    }
-}
-
 component ChartSection inherits Panel {
-    private property <bool> side: JournalState.can-inspect && Shell.window-width > 1140px;
+    // Chart and inspector side by side when this panel (not the window: the runs sidebar takes its share) has the room.
+    private property <bool> side: JournalState.can-inspect && root.width > 820px;
     min-height: column.preferred-height;
     column := VerticalLayout {
         PanelHeading {
             title: JournalState.chart-title;
             note: JournalState.chart-note;
             Segmented {
-                SegButton { text: "Damage"; active: JournalState.metric == "damage"; clicked => { JournalState.metric-changed("damage"); } }
-                SegButton { text: "Healing"; active: JournalState.metric == "healing"; clicked => { JournalState.metric-changed("healing"); } }
+                SegButton { text: T.s("Damage"); active: JournalState.metric == "damage"; clicked => { JournalState.metric-changed("damage"); } }
+                SegButton { text: T.s("Healing"); active: JournalState.metric == "healing"; clicked => { JournalState.metric-changed("healing"); } }
             }
             Select {
-                width: 110px;
+                width: 130px;
                 min-w: 0px;
-                label: "Dungeon timeline grouping";
+                label: T.s("Dungeon timeline grouping");
                 selected: JournalState.grouping-index;
-                options: [{ value: "player", label: "By player" }, { value: "item", label: "By item", disabled: !JournalState.item-grouping }];
+                options: [{ value: "player", label: T.s("By player") }, { value: "item", label: T.s("By item"), disabled: !JournalState.item-grouping }];
                 changed(value) => { JournalState.grouping-changed(value); }
             }
             Select {
                 width: 70px;
                 min-w: 0px;
-                label: "Dungeon timeline resolution";
+                label: T.s("Dungeon timeline resolution");
                 selected: JournalState.resolution-index;
                 options: [{ value: "1", label: "1s" }, { value: "5", label: "5s" }, { value: "10", label: "10s" }, { value: "30", label: "30s" }, { value: "60", label: "1m" }];
                 changed(value) => { JournalState.resolution-changed(value); }
             }
             Select {
-                width: 120px;
+                width: 142px;
                 min-w: 0px;
-                label: "Dungeon timeline range";
+                label: T.s("Dungeon timeline range");
                 selected: JournalState.range-index;
-                options: [{ value: "30", label: "Last 30s" }, { value: "120", label: "Last 2m" }, { value: "600", label: "Last 10m" }, { value: "0", label: "Full dungeon" }];
+                options: [{ value: "30", label: T.s("Last 30s") }, { value: "120", label: T.s("Last 2m") }, { value: "600", label: T.s("Last 10m") }, { value: "0", label: T.s("Full dungeon") }];
                 changed(value) => { JournalState.range-changed(value); }
             }
             CopyButton {
@@ -983,7 +1004,7 @@ component ChartSection inherits Panel {
             padding-top: 12px;
             spacing: 12px;
             Timeline { height: 500px; horizontal-stretch: 1; }
-            Inspector { height: 500px; width: clamp((Shell.window-width - 40px) * 0.3, 300px, 390px); }
+            Inspector { height: 500px; width: clamp(root.width * 0.36, 300px, 390px); }
         }
         if !side: Timeline { height: JournalState.can-inspect ? 400px : 300px; }
         if !side && JournalState.can-inspect: HorizontalLayout {
@@ -1039,62 +1060,103 @@ component ChartSection inherits Panel {
     }
 }
 
-export component JournalView inherits VerticalLayout {
-    private property <bool> columns: Shell.window-width > 1280px;
+// The chosen run, top to bottom: hero, the stat cards, the chart, then the tables.
+component RunDetail inherits VerticalLayout {
+    callback open-chart(length);
+    private property <bool> two-rows: self.width < 1000px;
     spacing: 14px;
-    HistoryTransfer { }
-    HorizontalLayout {
-        spacing: 14px;
-        if columns: VerticalLayout { width: 300px; alignment: start; RunList { } }
-        VerticalLayout {
-            spacing: 14px;
-            horizontal-stretch: 1;
+    alignment: start;
+    hero := RunHero { open-details => { root.open-chart(stats.y + stats.height + 14px); } }
+    stats := VerticalLayout {
+        spacing: 12px;
+        height: JournalState.has-totals ? self.preferred-height : 0px;
+        visible: JournalState.has-totals;
+        if !two-rows: HorizontalLayout {
+            spacing: 12px;
+            StatCard { narrow: root.width <= 980px; icon: Icons.flame; tone: "red"; label: T.s("Damage"); value: JournalState.damage; note: JournalState.damage-note; }
+            StatCard { narrow: root.width <= 980px; icon: Icons.sword; tone: "orange"; label: T.s("Party DPS"); value: JournalState.dps; }
+            StatCard { narrow: root.width <= 980px; icon: Icons.heart; tone: "green"; label: T.s("Healing"); value: JournalState.healing; note: JournalState.healing-note; }
+            StatCard { narrow: root.width <= 980px; icon: Icons.zap; tone: "blue"; label: T.s("Party HPS"); value: JournalState.hps; }
+            StatCard { narrow: root.width <= 980px; icon: Icons.clock; tone: "amber"; label: T.s("Observed time"); value: JournalState.time; }
+        }
+        if two-rows: HorizontalLayout {
+            spacing: 12px;
+            StatCard { narrow: true; icon: Icons.flame; tone: "red"; label: T.s("Damage"); value: JournalState.damage; note: JournalState.damage-note; }
+            StatCard { narrow: true; icon: Icons.sword; tone: "orange"; label: T.s("Party DPS"); value: JournalState.dps; }
+            StatCard { narrow: true; icon: Icons.clock; tone: "amber"; label: T.s("Observed time"); value: JournalState.time; }
+        }
+        if two-rows: HorizontalLayout {
+            spacing: 12px;
+            StatCard { narrow: true; icon: Icons.heart; tone: "green"; label: T.s("Healing"); value: JournalState.healing; note: JournalState.healing-note; }
+            StatCard { narrow: true; icon: Icons.zap; tone: "blue"; label: T.s("Party HPS"); value: JournalState.hps; }
+        }
+    }
+    if JournalState.has-totals: ChartSection { }
+    if JournalState.has-totals: Section {
+        title: T.s("Players & equipment");
+        count: JournalState.loadout-count;
+        note: JournalState.loadout-note;
+        LoadoutTable { }
+    }
+    Section {
+        title: T.s("Floors");
+        count: JournalState.floor-rows.length;
+        note: JournalState.floors-note;
+        FloorsTable { }
+    }
+    Section {
+        title: T.s("Progression by floor");
+        note: JournalState.progression-note;
+        ProgressionTable { }
+    }
+    Text {
+        text: T.s("Rates use observed time on each floor, including idle time. Aggregate timelines join recorded floor segments in time order. Floor numbers follow discovery order.");
+        color: Theme.faint;
+        font-size: 11px;
+        wrap: word-wrap;
+    }
+}
+
+// The chosen run in its own scroll, apart from the runs list.
+component DetailPane inherits Rectangle {
+    detail := ScrollView {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.visible-width;
+        content-height: column.preferred-height;
+        content-y <=> JournalState.detail-y;
+        column := VerticalLayout {
+            width: detail.visible-width;
+            padding-bottom: 24px;
             alignment: start;
-            if !columns: RunList { }
             if !JournalState.has-run: Panel {
-                min-height: 200px;
+                min-height: 220px;
                 VerticalLayout {
                     alignment: center;
                     spacing: 8px;
                     padding: 28px;
                     Icon { x: (parent.width - 22px) / 2; d: Icons.layers; size: 22px; color: Theme.faint; }
-                    Text { text: "Waiting for dungeon"; color: Theme.text; font-size: 16px; font-weight: 600; horizontal-alignment: center; }
-                    Text { text: "Observed dungeon entries and floor changes appear here during capture."; color: Theme.muted; font-size: 12.5px; horizontal-alignment: center; }
+                    Text { text: T.s("Waiting for dungeon"); color: Theme.text; font-size: 16px; font-weight: 600; horizontal-alignment: center; }
+                    Text { text: T.s("Observed dungeon entries and floor changes appear here during capture."); color: Theme.muted; font-size: 12.5px; horizontal-alignment: center; wrap: word-wrap; }
                 }
             }
-            if JournalState.has-run: RunHero { }
-            if JournalState.has-run && JournalState.has-totals: HorizontalLayout {
-                spacing: 12px;
-                StatCard { narrow: Shell.window-width <= 1140px; icon: Icons.flame; tone: "red"; label: "Damage"; value: JournalState.damage; note: JournalState.damage-note; }
-                StatCard { narrow: Shell.window-width <= 1140px; icon: Icons.sword; tone: "orange"; label: "Party DPS"; value: JournalState.dps; }
-                StatCard { narrow: Shell.window-width <= 1140px; icon: Icons.heart; tone: "green"; label: "Healing"; value: JournalState.healing; note: JournalState.healing-note; }
-                StatCard { narrow: Shell.window-width <= 1140px; icon: Icons.zap; tone: "blue"; label: "Party HPS"; value: JournalState.hps; }
-                StatCard { narrow: Shell.window-width <= 1140px; icon: Icons.clock; tone: "amber"; label: "Observed time"; value: JournalState.time; }
-            }
-            if JournalState.has-run && JournalState.has-totals: ChartSection { }
-            if JournalState.has-run && JournalState.has-totals: Section {
-                title: "Players & equipment";
-                count: JournalState.loadout-count;
-                note: JournalState.loadout-note;
-                LoadoutTable { }
-            }
-            if JournalState.has-run: Section {
-                title: "Floors";
-                count: JournalState.floor-rows.length;
-                note: JournalState.floors-note;
-                FloorsTable { }
-            }
-            if JournalState.has-run: Section {
-                title: "Progression by floor";
-                note: JournalState.progression-note;
-                ProgressionTable { }
-            }
-            if JournalState.has-run: Text {
-                text: "Rates use observed time on each floor, including idle time. Aggregate timelines join recorded floor segments in time order. Floor numbers follow discovery order.";
-                color: Theme.faint;
-                font-size: 11px;
-                wrap: word-wrap;
-            }
+            if JournalState.has-run: RunDetail { open-chart(y) => { JournalState.detail-y = -y; } }
         }
+    }
+}
+
+// The runs in a sidebar that fills the window's height and scrolls on its own, the chosen run beside it in its own
+// scroll, so moving through a long run never loses the list. In a narrow window the list sits on top instead.
+export component JournalView inherits Rectangle {
+    private property <bool> stacked: Shell.window-width < 1000px;
+    if !stacked: HorizontalLayout {
+        spacing: 14px;
+        RunSidebar { width: Shell.window-width < 1180px ? 270px : 300px; }
+        DetailPane { horizontal-stretch: 1; }
+    }
+    if stacked: VerticalLayout {
+        spacing: 14px;
+        RunSidebar { height: 230px; }
+        DetailPane { vertical-stretch: 1; }
     }
 }

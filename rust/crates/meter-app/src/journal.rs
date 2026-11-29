@@ -16,7 +16,7 @@ use crate::controller::{Controller, color, model, sync};
 use crate::desktop;
 use crate::feed::*;
 use crate::format::{compact, duration, precise};
-use crate::i18n::Language;
+use crate::i18n::{Language, t, tf};
 use crate::merge::Record;
 use crate::ranking::Metric;
 use crate::{AppWindow, AxisLabel, Cell, FloorRow, FloorTab, InspectorItem, InspectorPlayer, JournalState, LegendRow, LoadoutRow, ProgressionRow, RunRow, Series};
@@ -56,8 +56,8 @@ fn rate(value: f64, seconds: f64) -> f64 {
     if seconds > 0.0 { value / seconds } else { 0.0 }
 }
 
-fn plural(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
+fn plural(language: Language, count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", t(language, if count == 1 { one } else { many }))
 }
 
 /// new Date(iso).toLocaleString(): "11/26/2026, 8:00:00 PM" in English, "26/11/2026, 20:00:00" in Portuguese (UTC).
@@ -317,7 +317,7 @@ impl Journal {
             state.set_floor_rows(model(&journal.floor_rows));
             state.set_progression_heads(ModelRc::from(journal.heads.clone()));
             state.set_progression(model(&journal.progression));
-            state.set_list_note("No recorded dungeons yet. Entering a dungeon during capture starts a run.".into());
+            state.set_list_note(t(journal.language, "No recorded dungeons yet. Entering a dungeon during capture starts a run.").into());
         }
         let weak = Rc::downgrade(this);
         let with = move |action: fn(&mut Journal, SharedString)| {
@@ -570,7 +570,7 @@ impl Journal {
 
     fn import_chosen(&mut self, file: PathBuf) {
         if std::fs::metadata(&file).is_ok_and(|meta| meta.len() > 40_000_000) {
-            self.history_message("Choose a history file smaller than 40 MB.".into(), true);
+            self.history_message(t(self.language, "Choose a history file smaller than 40 MB.").into(), true);
             return;
         }
         self.with(|state| state.set_importing(true));
@@ -646,6 +646,7 @@ impl Journal {
 
     fn render_list(&self) {
         let language = self.language;
+        self.with(|state| state.set_list_note(t(language, "No recorded dungeons yet. Entering a dungeon during capture starts a run.").into()));
         let active = self.run.as_ref().map(|run| run.summary.id.clone());
         sync(
             &self.run_rows,
@@ -653,7 +654,7 @@ impl Journal {
                 id: run.id.as_ref().into(),
                 entrance: run.entrance_map_name.as_ref().into(),
                 status: run.status.as_ref().into(),
-                line: format!("{} · {} · {}", run.name, plural(run.floors as usize, "floor", "floors"), duration(run.duration)).into(),
+                line: format!("{} · {} · {}", t(language, &run.name), plural(language, run.floors as usize, "floor", "floors"), duration(run.duration)).into(),
                 damage: compact(language, run.damage).into(),
                 healing: compact(language, run.healing).into(),
                 started: when(language, &run.started_at).into(),
@@ -672,9 +673,9 @@ impl Journal {
         let current = run.floors.iter().find(|floor| floor.number == self.floor);
         sync(
             &self.tabs,
-            std::iter::once(FloorTab { number: 0, label: "All floors".into(), time: duration(run.totals.elapsed_seconds).into(), active: self.floor == 0 }).chain(run.floors.iter().map(|floor| FloorTab {
+            std::iter::once(FloorTab { number: 0, label: t(language, "All floors").into(), time: duration(run.totals.elapsed_seconds).into(), active: self.floor == 0 }).chain(run.floors.iter().map(|floor| FloorTab {
                 number: floor.number as i32,
-                label: format!("Floor {}", floor.number).into(),
+                label: tf(language, "Floor {n}", &[("n", &floor.number.to_string())]).into(),
                 time: duration(floor.totals.elapsed_seconds).into(),
                 active: self.floor == floor.number,
             })),
@@ -688,7 +689,7 @@ impl Journal {
             &self.floor_rows,
             run.floors.iter().map(|floor| FloorRow {
                 number: floor.number as i32,
-                label: format!("Floor {}", floor.number).into(),
+                label: tf(language, "Floor {n}", &[("n", &floor.number.to_string())]).into(),
                 map: floor.map_name.as_ref().into(),
                 map_id: floor.map_id.rsplit('@').next().unwrap_or_default().chars().take(8).collect::<String>().into(),
                 time: duration(floor.totals.elapsed_seconds).into(),
@@ -700,14 +701,14 @@ impl Journal {
                 selected: self.floor == floor.number,
             }),
         );
-        let place = if self.floor > 0 { format!("Floor {}", self.floor) } else { "Entire dungeon".into() };
-        let share_note = |value: f64, total: f64| if self.floor > 0 { format!("{} of dungeon", percent(value, total)) } else { String::new() };
+        let place = if self.floor > 0 { tf(language, "Floor {n}", &[("n", &self.floor.to_string())]) } else { t(language, "Entire dungeon").to_owned() };
+        let share_note = |value: f64, total: f64| if self.floor > 0 { tf(language, "{share} of dungeon", &[("share", &percent(value, total))]) } else { String::new() };
         self.with(|state| {
             state.set_has_run(true);
-            state.set_run_name(run.summary.name.as_ref().into());
+            state.set_run_name(t(language, &run.summary.name).into());
             state.set_run_title(run.summary.entrance_map_name.as_ref().into());
             state.set_run_status(run.summary.status.as_ref().into());
-            state.set_run_meta(format!("Started {} · {} · {}", when(language, &run.summary.started_at), plural(run.floors.len(), "floor", "floors"), run.summary.mode).into());
+            state.set_run_meta(tf(language, "Started {when} · {floors} · {mode}", &[("when", &when(language, &run.summary.started_at)), ("floors", &plural(language, run.floors.len(), "floor", "floors")), ("mode", t(language, &run.summary.mode))]).into());
             state.set_has_totals(totals.is_some());
             state.set_copy_available(totals.as_ref().is_some_and(|totals| !crate::ranking::contributions(totals, metric).is_empty()));
             if let Some(totals) = &totals {
@@ -722,11 +723,11 @@ impl Journal {
                 state.set_item_grouping(!totals.item_contributions.is_empty());
             }
             state.set_chart_title(place.as_str().into());
-            state.set_chart_note(current.map_or("All observed floors combined", |floor| &*floor.map_name).into());
+            state.set_chart_note(current.map_or(t(language, "All observed floors combined"), |floor| &*floor.map_name).into());
             state.set_metric(metric.name().into());
-            state.set_loadout_note(format!("{place} · Ranked by {}", metric.name()).into());
-            state.set_floors_note(format!("Share of dungeon {} · Click a floor to inspect it", metric.name()).into());
-            state.set_progression_note(format!("{} per player and item on each floor", if metric == Metric::Damage { "Damage" } else { "Healing" }).into());
+            state.set_loadout_note(tf(language, "{place} · Ranked by {metric}", &[("place", &place), ("metric", t(language, metric.name()))]).into());
+            state.set_floors_note(tf(language, "Share of dungeon {metric} · Click a floor to inspect it", &[("metric", t(language, metric.name()))]).into());
+            state.set_progression_note(tf(language, "{metric} per player and item on each floor", &[("metric", t(language, if metric == Metric::Damage { "Damage" } else { "Healing" }))]).into());
         });
         self.render_tables();
         self.render_chart();
@@ -916,12 +917,12 @@ impl Journal {
             state.set_grouping_index(if by_item { 1 } else { 0 });
             state.set_resolution_index(RESOLUTIONS.iter().position(|value| *value == resolution).unwrap_or(0) as i32);
             state.set_range_index(RANGES.iter().position(|value| *value == self.range).unwrap_or(1) as i32);
-            state.set_empty_title(if totals.event_count == 0 { "Waiting for combat".into() } else { format!("No {} recorded", metric.name()) }.into());
+            state.set_empty_title(if totals.event_count == 0 { t(language, "Waiting for combat").to_owned() } else { tf(language, "No {metric} recorded", &[("metric", t(language, metric.name()))]) }.into());
             state.set_empty_text(
                 if live {
-                    if metric == Metric::Damage { "No attributed damage in this record yet." } else { "No attributed healing in this record yet." }
+                    t(language, if metric == Metric::Damage { "No attributed damage in this record yet." } else { "No attributed healing in this record yet." })
                 } else {
-                    "Start a packet capture in Data source to record combat."
+                    t(language, "Start a packet capture in Data source to record combat.")
                 }
                 .into(),
             );
@@ -975,7 +976,7 @@ impl Journal {
                         .iter()
                         .map(|detail| (detail, if record { contribution(detail, metric) } else { item_values(point, metric).get(&detail.id).copied().unwrap_or(0.0) }))
                         .filter(|(_, amount)| *amount > 0.0)
-                        .map(|(detail, amount)| format!("{} {}", source_kind(detail.kind.as_deref()), precise(language, amount)))
+                        .map(|(detail, amount)| format!("{} {}", t(language, source_kind(detail.kind.as_deref())), precise(language, amount)))
                         .collect::<Vec<_>>()
                         .join(" · ");
                     InspectorItem {
@@ -1022,8 +1023,8 @@ impl Journal {
                 Order::Party => 3,
             });
             state.set_inspector_metric(metric.name().into());
-            state.set_summary_total(format!("{} {}", precise(language, total), metric.name()).into());
-            state.set_summary_rate(format!("{} {unit} · {count} players", precise(language, rate(total, seconds))).into());
+            state.set_summary_total(format!("{} {}", precise(language, total), t(language, metric.name())).into());
+            state.set_summary_rate(tf(language, "{rate} {unit} · {count} players", &[("rate", &precise(language, rate(total, seconds))), ("unit", unit), ("count", &count.to_string())]).into());
         });
     }
 
@@ -1042,7 +1043,7 @@ impl Journal {
             let mut rows = Vec::new();
             for member in members {
                 let own = sorted(items.get(&*member.id).cloned().unwrap_or_default(), metric);
-                let seen = combat_weapon(&member.weapon, &own);
+                let seen = combat_weapon(language, &member.weapon, &own);
                 let is_open = open.contains(&*member.id);
                 let identity = self.identity(member, seen.as_ref());
                 rows.push(LoadoutRow {
@@ -1050,7 +1051,7 @@ impl Journal {
                     kind: "player".into(),
                     open: is_open,
                     name: member.name.as_ref().into(),
-                    sub: format!("{} · {}", seen.as_ref().map_or(&*member.weapon, |seen| seen.1.as_str()), plural(own.len(), "source", "sources")).into(),
+                    sub: format!("{} · {}", seen.as_ref().map_or(&*member.weapon, |seen| seen.1.as_str()), plural(language, own.len(), "source", "sources")).into(),
                     color: color(&member.color),
                     slot: "".into(),
                     damage: precise(language, member.damage).into(),
@@ -1078,7 +1079,7 @@ impl Journal {
                         name: item.first.item.as_ref().into(),
                         sub: sources(item, metric, language).into(),
                         color: color(&member.color),
-                        slot: slot_name(&item.first.slot).into(),
+                        slot: t(language, &slot_name(&item.first.slot)).into(),
                         damage: if item.damage != 0.0 { precise(language, item.damage) } else { "—".into() }.into(),
                         damage_share: if member.damage > 0.0 { (item.damage / member.damage * 100.0) as f32 } else { 0.0 },
                         damage_bar: item.damage > 0.0,
@@ -1094,7 +1095,7 @@ impl Journal {
                     });
                 }
                 if own.is_empty() {
-                    rows.push(LoadoutRow { id: format!("{}:empty", member.id).into(), kind: "empty".into(), name: "No item sources observed".into(), ..LoadoutRow::default() });
+                    rows.push(LoadoutRow { id: format!("{}:empty", member.id).into(), kind: "empty".into(), name: t(language, "No item sources observed").into(), ..LoadoutRow::default() });
                 }
             }
             sync(&self.loadout, rows);
@@ -1119,7 +1120,7 @@ impl Journal {
         let mut rows = Vec::new();
         for member in members {
             let own = items.get(&*member.id).cloned().unwrap_or_default();
-            let seen = combat_weapon(&member.weapon, &own);
+            let seen = combat_weapon(language, &member.weapon, &own);
             let is_open = open.contains(&*member.id);
             let identity = self.identity(member, seen.as_ref());
             let mut cells: Vec<Cell> = floors
@@ -1161,13 +1162,13 @@ impl Journal {
                         }
                     })
                     .collect();
-                cells.push(Cell { value: precise(language, item.of(metric)).into(), sub: format!("{} of player", percent(item.of(metric), metric.of(member))).into() });
+                cells.push(Cell { value: precise(language, item.of(metric)).into(), sub: tf(language, "{share} of player", &[("share", &percent(item.of(metric), metric.of(member)))]).into() });
                 rows.push(ProgressionRow {
                     id: item.id.as_str().into(),
                     kind: "item".into(),
                     open: false,
                     name: item.first.item.as_ref().into(),
-                    sub: slot_name(&item.first.slot).into(),
+                    sub: t(language, &slot_name(&item.first.slot)).into(),
                     cells: self.progression_cells.model(format!("i|{}", item.id), cells),
                     icon: self.item_icon(&item).0,
                     has_icon: self.item_icon(&item).1,
@@ -1176,7 +1177,7 @@ impl Journal {
             }
         }
         sync(&self.progression, rows);
-        sync(&self.heads, run.floors.iter().map(|floor| SharedString::from(format!("FLOOR {}", floor.number))).chain(std::iter::once("DUNGEON TOTAL".into())));
+        sync(&self.heads, run.floors.iter().map(|floor| SharedString::from(tf(self.language, "FLOOR {n}", &[("n", &floor.number.to_string())]))).chain(std::iter::once(t(self.language, "DUNGEON TOTAL").into())));
         let all = !ids.is_empty() && ids.iter().all(|id| open.contains(id));
         self.with(|state| {
             state.set_progression_toggle(ids.len() > 1);
@@ -1207,20 +1208,20 @@ fn sources(item: &SourceItem, metric: Metric, language: Language) -> String {
     item.contributions
         .iter()
         .filter(|detail| contribution(detail, metric) > 0.0)
-        .map(|detail| format!("{} {}", source_kind(detail.kind.as_deref()), precise(language, contribution(detail, metric))))
+        .map(|detail| format!("{} {}", t(language, source_kind(detail.kind.as_deref())), precise(language, contribution(detail, metric))))
         .collect::<Vec<_>>()
         .join(" · ")
 }
 
 /// A player whose weapon was never seen in their equipment is shown with the main-hand item seen in combat.
-fn combat_weapon(weapon: &str, items: &[SourceItem]) -> Option<(SourceItem, String)> {
+fn combat_weapon(language: Language, weapon: &str, items: &[SourceItem]) -> Option<(SourceItem, String)> {
     if weapon != "Weapon not observed" {
         return None;
     }
     let weapons: Vec<&SourceItem> = items.iter().filter(|item| item.first.slot.to_lowercase() == "mainhand" && item.first.item_index.is_some_and(|index| index != 0)).collect();
     let main = weapons.iter().max_by(|a, b| a.damage.total_cmp(&b.damage).then_with(|| a.healing.total_cmp(&b.healing)))?;
     let more = if weapons.len() > 1 { format!(" +{}", weapons.len() - 1) } else { String::new() };
-    Some(((*main).clone(), format!("{}{more} · seen in combat", main.first.item)))
+    Some(((*main).clone(), format!("{}{more} · {}", main.first.item, t(language, "seen in combat"))))
 }
 
 /// useExpanded: up to five players start open, more start closed.

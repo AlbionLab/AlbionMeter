@@ -609,8 +609,10 @@ impl CombatEngine {
         for second in previous..=time as i32 {
             self.ensure_second(second);
         }
-        // Nothing can expire before the oldest kept event does, so most advances skip the scan.
-        if self.recent_floor < time - 10.0 {
+        // Nothing can expire before the oldest kept event does, and in a fight the oldest is always about to: expiring
+        // on every message rescanned thousands of events each time. They are dropped once they are a second past the
+        // window instead; `rolling_rate` reads only the last few seconds, so the ones kept a little longer never count.
+        if self.recent_floor < time - 11.0 {
             self.recent.retain(|event| event.time >= time - 10.0);
             self.recent_floor = self.recent.iter().map(|event| event.time).fold(f64::INFINITY, f64::min);
         }
@@ -850,6 +852,8 @@ impl CombatEngine {
     }
 
     pub fn rolling_rate(&self, actor: &str, metric: CombatMetric, window: f64) -> f64 {
+        // `recent` holds the last 10 s, plus up to a second not yet dropped (see `advance`).
+        debug_assert!(window <= 10.0);
         let duration = window.min(self.elapsed);
         if duration <= 0.0 {
             return 0.0;

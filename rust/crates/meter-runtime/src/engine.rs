@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 type Runs = Arc<Vec<Arc<DungeonRunSnapshot>>>;
 
 const TICK: Duration = Duration::from_millis(250);
+const RECENT_MOBS_EVERY: Duration = Duration::from_secs(1);
 /// How often the full capture report (counters, roster, weapons, dungeons, identities) is rebuilt while packets arrive.
 const REPORT_EVERY: Duration = Duration::from_secs(1);
 const RECORD_SAVE_SECONDS: f64 = 30.0;
@@ -166,6 +167,8 @@ pub(crate) struct Engine {
     ignored_mobs: Vec<Arc<str>>,
     /// The recent mobs last published, so an unchanged list is not sent again.
     shown_mobs: Vec<meter_core::observation::combat::RecentMob>,
+    /// The list goes out at most once a second: every hit changes it, and the app has no use for more.
+    next_recent_mobs: Instant,
     oldest_frame: Option<i64>,
     open_dungeon: Option<String>,
     open_published: u64,
@@ -245,6 +248,7 @@ impl Engine {
             shown: Shown { since: -1, ..Shown::default() },
             ignored_mobs: Vec::new(),
             shown_mobs: Vec::new(),
+            next_recent_mobs: Instant::now(),
             oldest_frame: None,
             open_dungeon: None,
             open_published: 0,
@@ -437,6 +441,11 @@ impl Engine {
 
     /// The mob types hit most recently, sent when they changed, each with its catalog entry.
     fn publish_recent_mobs(&mut self) {
+        let now = Instant::now();
+        if now < self.next_recent_mobs {
+            return;
+        }
+        self.next_recent_mobs = now + RECENT_MOBS_EVERY;
         let recent = match (&self.replay, &self.live) {
             (Some(replay), _) => replay.analysis.recent_mobs(),
             (None, Some(live)) => live.recent_mobs(),

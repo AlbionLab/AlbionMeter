@@ -54,6 +54,29 @@ fn release_grab(app: &AppWindow) {
     });
 }
 
+/// The search text of every catalog row, lowercased once per catalog, in the catalog's order.
+#[derive(Default)]
+struct CatalogKeys {
+    weapons: Vec<String>,
+    maps: Vec<String>,
+    mobs: Vec<String>,
+}
+
+impl CatalogKeys {
+    fn new(catalog: &Catalog) -> Self {
+        let entry = |item: &CatalogEntry| format!("{} {} {}", item.id, item.name, item.group).to_lowercase();
+        Self {
+            weapons: catalog.weapons.iter().map(entry).collect(),
+            maps: catalog.maps.iter().map(entry).collect(),
+            mobs: catalog
+                .mobs
+                .iter()
+                .map(|mob| format!("{} {} {} {} {}", mob.id, mob.name, mob.name_pt.as_deref().unwrap_or(""), mob.category, mob.faction).to_lowercase())
+                .collect(),
+        }
+    }
+}
+
 /// Rewrites `model` to `rows`, touching only the rows that changed.
 pub fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: impl IntoIterator<Item = T>) {
     let mut count = 0;
@@ -179,6 +202,8 @@ pub struct Controller {
     mob_rows: Rc<VecModel<MobRow>>,
     recent_mob_rows: Rc<VecModel<MobRow>>,
     recent_mobs: Option<Arc<Vec<HitMob>>>,
+    /// Each catalog row's search text, lowercased once when the catalog arrives instead of on every keystroke.
+    catalog_keys: CatalogKeys,
     /// The mobs (unique names) whose damage taken is not counted.
     ignored_mobs: std::collections::BTreeSet<String>,
     storage: String,
@@ -235,6 +260,7 @@ impl Controller {
             mob_rows: Rc::new(VecModel::default()),
             recent_mob_rows: Rc::new(VecModel::default()),
             recent_mobs: None,
+            catalog_keys: CatalogKeys::default(),
             ignored_mobs: Default::default(),
             storage: String::new(),
             update: UpdateState::Idle,
@@ -304,7 +330,13 @@ impl Controller {
 
         let shell = app.global::<Shell>();
         shell.on_set_language(flag(Box::new(|this, pt| this.set_language(if pt { Language::Pt } else { Language::En }))));
-        shell.on_view_changed(with(Box::new(|this, view| this.journal.set_visible(view == "journal"))));
+        shell.on_view_changed(with(Box::new(|this, view| {
+            this.journal.set_visible(view == "journal");
+            // The recent mobs are drawn only while Game data is shown; opening it brings them up to date.
+            if view == "game" {
+                this.render_recent_mobs();
+            }
+        })));
         shell.on_window_action(with(Box::new(|this, action| this.window_action(&action))));
         shell.on_dismiss_error(on(Box::new(|this| {
             this.error = None;
@@ -501,12 +533,15 @@ impl Controller {
                 self.render_lab();
             }
             FeedEvent::Catalog(catalog) => {
+                self.catalog_keys = CatalogKeys::new(&catalog);
                 self.catalog = Some(catalog);
                 self.render_catalog();
             }
             FeedEvent::RecentMobs(mobs) => {
+                // Only the "Hit recently" rows change, and only a shown list needs drawing: the whole catalog is not
+                // filtered again for every hit.
                 self.recent_mobs = Some(mobs);
-                self.render_catalog();
+                self.render_recent_mobs();
             }
             FeedEvent::CatalogMessage(text) => {
                 self.catalog_busy = false;
@@ -977,14 +1012,27 @@ impl Controller {
         }
     }
 
-    fn render_catalog(&self) {
-        let language = self.language();
+    /// The "Hit recently" rows, when the Mobs list of Game data is on screen.
+    fn render_recent_mobs(&self) {
         let Some(app) = self.app.upgrade() else { return };
-        let state = app.global::<CatalogState>();
+        if app.global::<Shell>().get_view() != "game" || app.global::<CatalogState>().get_tab() != "mobs" {
+            return;
+        }
+        self.sync_recent_mobs();
+    }
+
+    fn sync_recent_mobs(&self) {
         sync(
             &self.recent_mob_rows,
             self.recent_mobs.iter().flat_map(|mobs| mobs.iter()).map(|hit| self.mob_row(hit.mob.as_ref(), hit.mob_type, Some(hit.damage))),
         );
+    }
+
+    fn render_catalog(&self) {
+        let language = self.language();
+        let Some(app) = self.app.upgrade() else { return };
+        let state = app.global::<CatalogState>();
+        self.sync_recent_mobs();
         state.set_ignored_count(self.ignored_mobs.len() as i32);
         state.set_mob_count(self.catalog.as_deref().map_or(0, |catalog| catalog.mobs.len()).to_string().into());
         if state.get_tab() == "mobs" {
@@ -993,11 +1041,7 @@ impl Controller {
                 .catalog
                 .as_deref()
                 .map(|catalog| {
-                    catalog
-                        .mobs
-                        .iter()
-                        .filter(|mob| format!("{} {} {} {} {}", mob.id, mob.name, mob.name_pt.as_deref().unwrap_or(""), mob.category, mob.faction).to_lowercase().contains(&query))
-                        .collect()
+                    catalog.mobs.iter().zip(&self.catalog_keys.mobs).filter(|(_, key)| key.contains(&query)).map(|(mob, _)| mob).collect()
                 })
                 .unwrap_or_default();
             sync(&self.mob_rows, matches.iter().take(100).map(|mob| self.mob_row(Some(mob), mob.index, None)));
@@ -1012,8 +1056,9 @@ impl Controller {
         let weapons = state.get_tab() == "weapons";
         let query = state.get_search().to_lowercase();
         let entries = self.catalog.as_deref().map(|catalog| if weapons { &catalog.weapons } else { &catalog.maps });
+        let keys = if weapons { &self.catalog_keys.weapons } else { &self.catalog_keys.maps };
         let matches: Vec<&CatalogEntry> = entries
-            .map(|entries| entries.iter().filter(|item| format!("{} {} {}", item.id, item.name, item.group).to_lowercase().contains(&query)).collect())
+            .map(|entries| entries.iter().zip(keys).filter(|(_, key)| key.contains(&query)).map(|(item, _)| item).collect())
             .unwrap_or_default();
         sync(
             &self.catalog_rows,

@@ -967,7 +967,7 @@ component Section inherits Panel {
             title: root.title;
             note: root.note;
             count: root.count;
-            if root.action != "": Button { text: root.action; y: (parent.height - self.height) / 2; clicked => { root.act(); } }
+            if root.action != "": Button { text: root.action; clicked => { root.act(); } }
         }
         @children
     }

@@ -266,9 +266,18 @@ impl StoreWorker {
 pub(crate) async fn store_loop(config: Config, shared: Arc<Shared>, publish: Publisher, store: Arc<EncounterStore>, context: Arc<CharacterContextStore>, mut jobs: tokio::sync::mpsc::UnboundedReceiver<StoreJob>) {
     let mut worker = Some(StoreWorker { config, shared, publish, store, context, listed: None });
     while let Some(job) = jobs.recv().await {
+        // On a slow disk saves queue up behind one another: what is waiting is taken together, and a whole record that
+        // a later save of the same record replaces is not written twice.
+        let mut batch = vec![job];
+        while let Ok(job) = jobs.try_recv() {
+            batch.push(job);
+        }
+        let batch = coalesce(batch);
         let mut taken = worker.take().unwrap();
         match tokio::task::spawn_blocking(move || {
-            taken.run(job);
+            for job in batch {
+                taken.run(job);
+            }
             taken
         })
         .await
@@ -277,6 +286,43 @@ pub(crate) async fn store_loop(config: Config, shared: Arc<Shared>, publish: Pub
             Err(_) => return,
         }
     }
+}
+
+/// What a job writes whole, so that a later job with the same key makes it pointless: an encounter or a dungeon run.
+fn replaced_by(job: &StoreJob) -> Option<(u8, &str)> {
+    match job {
+        StoreJob::SaveEncounter(snapshot, _) => Some((0, &snapshot.id)),
+        StoreJob::SaveDungeon(run) => Some((1, &run.id)),
+        _ => None,
+    }
+}
+
+/// Jobs that read what was saved before them (or promise it was saved): nothing is dropped across one of them.
+fn reads_saves(job: &StoreJob) -> bool {
+    matches!(job, StoreJob::Barrier(_) | StoreJob::Export { .. } | StoreJob::Import(_) | StoreJob::Dungeons(_) | StoreJob::Dungeon(_))
+}
+
+/// Drops each whole-record save followed by another save of the same record before any job that reads the saves.
+/// An encounter saved even when empty is kept unless the later save is too.
+fn coalesce(batch: Vec<StoreJob>) -> Vec<StoreJob> {
+    if batch.len() < 2 {
+        return batch;
+    }
+    let mut keep = vec![true; batch.len()];
+    for index in 0..batch.len() {
+        let Some(key) = replaced_by(&batch[index]) else { continue };
+        let empty_too = |job: &StoreJob| matches!(job, StoreJob::SaveEncounter(_, true));
+        for later in &batch[index + 1..] {
+            if reads_saves(later) {
+                break;
+            }
+            if replaced_by(later) == Some(key) && (!empty_too(&batch[index]) || empty_too(later)) {
+                keep[index] = false;
+                break;
+            }
+        }
+    }
+    batch.into_iter().zip(keep).filter_map(|(job, keep)| keep.then_some(job)).collect()
 }
 
 /// What the AlbionLab publish loop reads from the engine.
@@ -541,6 +587,41 @@ impl Services {
             }
             this.shared.lab_changed.notify_one();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(id: &str, empty_too: bool) -> StoreJob {
+        let mut snapshot = meter_core::CombatEngine::empty(None).snapshot(true, "completed");
+        snapshot.id = id.into();
+        StoreJob::SaveEncounter(Box::new(snapshot), empty_too)
+    }
+
+    fn saved(batch: &[StoreJob]) -> Vec<String> {
+        batch
+            .iter()
+            .map(|job| match job {
+                StoreJob::SaveEncounter(snapshot, empty_too) => format!("{}{}", snapshot.id, if *empty_too { "!" } else { "" }),
+                StoreJob::Barrier(_) => "|".into(),
+                _ => "?".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_record_saved_again_before_anything_reads_it_is_written_once() {
+        let (barrier, _) = tokio::sync::oneshot::channel();
+        let batch = vec![record("a", false), record("b", false), record("a", false), StoreJob::Barrier(barrier), record("a", false)];
+        assert_eq!(saved(&coalesce(batch)), ["b", "a", "|", "a"]);
+    }
+
+    #[test]
+    fn a_save_kept_even_when_empty_is_not_replaced_by_one_that_is_not() {
+        assert_eq!(saved(&coalesce(vec![record("a", true), record("a", false)])), ["a!", "a"]);
+        assert_eq!(saved(&coalesce(vec![record("a", false), record("a", true)])), ["a!"]);
     }
 }
 

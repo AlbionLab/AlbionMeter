@@ -244,7 +244,7 @@ jobs:
           if [ "$PUBLISH" != true ]; then version="$version-ci.$GITHUB_RUN_NUMBER"; fi
           mkdir -p ../package/assets
           cp "target/release/${{ matrix.exe }}" ../package/
-          cp ../assets/game-data/combat.json ../assets/game-data/maps.json ../assets/game-data/mobs.json ../package/assets/
+          cp ../assets/game-data/combat.json ../assets/game-data/maps.json ../assets/game-data/mobs.json ../assets/game-data/item-names-pt.json ../package/assets/
           if [ "$RUNNER_OS" = Windows ]; then icon=crates/meter-app/assets/icon.ico; else icon=crates/meter-app/assets/icon.png; fi
           if [ "$RUNNER_OS" = Windows ]; then channel=rust-win; else channel=rust-linux; fi
           # Not "AlbionMeter": Velopack installs into %LocalAppData%\<packId> and removes that folder on uninstall, and

@@ -65,8 +65,10 @@ struct CatalogKeys {
 impl CatalogKeys {
     fn new(catalog: &Catalog) -> Self {
         let entry = |item: &CatalogEntry| format!("{} {} {}", item.id, item.name, item.group).to_lowercase();
+        // A weapon is found by its English or its Portuguese name.
+        let weapon = |item: &CatalogEntry| format!("{} {} {} {}", item.id, item.name, catalog.item_names_pt.get(&*item.name).map_or("", String::as_str), item.group).to_lowercase();
         Self {
-            weapons: catalog.weapons.iter().map(entry).collect(),
+            weapons: catalog.weapons.iter().map(weapon).collect(),
             maps: catalog.maps.iter().map(entry).collect(),
             mobs: catalog
                 .mobs
@@ -533,9 +535,12 @@ impl Controller {
                 self.render_lab();
             }
             FeedEvent::Catalog(catalog) => {
+                // Item and weapon names are shown in the meter's language from the catalog's Portuguese names.
+                crate::i18n::set_item_names(catalog.item_names_pt.clone());
                 self.catalog_keys = CatalogKeys::new(&catalog);
                 self.catalog = Some(catalog);
-                self.render_catalog();
+                self.render_all();
+                self.journal.render();
             }
             FeedEvent::RecentMobs(mobs) => {
                 // Only the "Hit recently" rows change, and only a shown list needs drawing: the whole catalog is not
@@ -1068,7 +1073,7 @@ impl Controller {
         sync(
             &self.catalog_rows,
             matches.iter().take(100).map(|item| CatalogRow {
-                name: item.name.as_ref().into(),
+                name: if weapons { crate::i18n::item(language, &item.name).into() } else { item.name.as_ref().into() },
                 group: item.group.as_ref().into(),
                 tier: item.tier.map(|tier| format!("T{tier}")).unwrap_or_default().into(),
                 id: item.id.as_ref().into(),

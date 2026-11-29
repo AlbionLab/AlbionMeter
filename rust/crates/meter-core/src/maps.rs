@@ -1,7 +1,7 @@
 //! The map and weapon catalog imported from the game (`MapCatalog.cs`, data types of `GameAssetImporter.cs`).
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -74,6 +74,10 @@ pub struct MapCatalogData {
     pub indexed_weapons: Option<Vec<IndexedWeaponDefinition>>,
     #[serde(default)]
     pub mobs: Option<Vec<MobDefinition>>,
+    /// The game's Brazilian Portuguese name of every equipment item, keyed by its English name: the meter shows names
+    /// in its language, while what it saves and publishes keeps the English ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_names_pt: Option<BTreeMap<String, String>>,
 }
 
 const FAMILY_NAMES: [(&str, &str); 17] = [

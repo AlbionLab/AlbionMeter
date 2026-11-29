@@ -211,6 +211,8 @@ pub struct Catalog {
     pub maps: Vec<CatalogEntry>,
     /// Every mob of mobs.bin (the imported game data, else the catalog shipped with the meter).
     pub mobs: Vec<MobEntry>,
+    /// The game's Portuguese name of each equipment item, by its English name (only what is shown is translated).
+    pub item_names_pt: Arc<std::collections::BTreeMap<String, String>>,
 }
 
 /// A mob type: `index` is what the server sends when one appears, `id` its unique name (stable across patches).

@@ -315,7 +315,7 @@ fn catalog(value: &Value) -> Catalog {
             })
             .unwrap_or_default()
     };
-    Catalog { game_version: text(value, "gameVersion"), imported_at: text(value, "importedAt"), weapons: entries("weapons", "family"), maps: entries("maps", "type"), mobs: mobs(value) }
+    Catalog { game_version: text(value, "gameVersion"), imported_at: text(value, "importedAt"), weapons: entries("weapons", "family"), maps: entries("maps", "type"), mobs: mobs(value), item_names_pt: shipped_item_names() }
 }
 
 fn update(value: &Value) -> UpdateState {
@@ -530,6 +530,12 @@ pub fn screens(path: &Path) -> Vec<String> {
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|root| root.get("screens").and_then(Value::as_object).map(|screens| screens.keys().cloned().collect()))
         .unwrap_or_default()
+}
+
+/// The repository's `assets/game-data/item-names-pt.json`, so fixture and fake screens show Portuguese item names too.
+pub fn shipped_item_names() -> std::sync::Arc<std::collections::BTreeMap<String, String>> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/game-data/item-names-pt.json");
+    std::sync::Arc::new(std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
 }
 
 #[cfg(test)]

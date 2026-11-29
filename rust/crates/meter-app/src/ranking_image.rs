@@ -109,7 +109,7 @@ pub fn card(snapshot: &Snapshot, metric: Metric, language: Language, icons: &Has
                 rank: (index + 1).to_string(),
                 name: player.name.to_string(),
                 weapon: if player.weapon_id.is_some() {
-                    player.weapon.to_string()
+                    crate::i18n::item(language, &player.weapon)
                 } else if &*player.weapon == "Unarmed" {
                     t(language, "Unarmed").to_owned()
                 } else {

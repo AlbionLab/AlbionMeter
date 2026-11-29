@@ -93,6 +93,8 @@ fn card(screen: fixture::Screen, output: &Path) -> Result<(), String> {
             crate::feed::FeedEvent::Icon(id, path) => {
                 icons.insert(id, path);
             }
+            // The catalog's Portuguese item names, as the running meter has them before any card is drawn.
+            crate::feed::FeedEvent::Catalog(catalog) => crate::i18n::set_item_names(catalog.item_names_pt.clone()),
             _ => {}
         }
     }

@@ -34,6 +34,28 @@ impl Language {
     }
 }
 
+/// The game's Portuguese item names by English name, from the catalog the runtime sends (shipped with the meter or
+/// read from the game folder); empty until it arrives.
+static ITEM_NAMES_PT: std::sync::RwLock<Option<std::sync::Arc<std::collections::BTreeMap<String, String>>>> = std::sync::RwLock::new(None);
+
+pub fn set_item_names(names: std::sync::Arc<std::collections::BTreeMap<String, String>>) {
+    if let Ok(mut slot) = ITEM_NAMES_PT.write() {
+        *slot = Some(names);
+    }
+}
+
+/// An item or weapon label in the chosen language: each " · " part that is an item's English name becomes the game's
+/// Portuguese one ("Expert's Blazing Staff · T5.4" → "Cajado Fulgurante do Perito · T5.4"); tiers and everything else
+/// stay. Only for showing: what is saved and published keeps the English names.
+pub fn item(language: Language, text: &str) -> String {
+    if language == Language::En || text.is_empty() {
+        return text.to_owned();
+    }
+    let Ok(slot) = ITEM_NAMES_PT.read() else { return text.to_owned() };
+    let Some(names) = slot.as_ref() else { return text.to_owned() };
+    text.split(" · ").map(|part| names.get(part).map_or(part, String::as_str)).collect::<Vec<_>>().join(" · ")
+}
+
 /// The text in the chosen language.
 pub fn t(language: Language, text: &str) -> &str {
     match language {
@@ -133,5 +155,21 @@ mod tests {
     fn capitalizes_like_css() {
         assert_eq!(capitalize("live-capture"), "Live-Capture");
         assert_eq!(capitalize("ao vivo"), "Ao Vivo");
+    }
+}
+
+#[cfg(test)]
+mod item_tests {
+    use super::*;
+
+    #[test]
+    fn item_labels_follow_the_language_and_keep_their_tier() {
+        set_item_names(std::sync::Arc::new(
+            [("Expert's Blazing Staff", "Cajado Fulgurante do Perito"), ("Chillhowl", "Uivo Frio")].into_iter().map(|(en, pt)| (en.to_owned(), pt.to_owned())).collect(),
+        ));
+        assert_eq!(item(Language::Pt, "Expert's Blazing Staff · T5.4"), "Cajado Fulgurante do Perito · T5.4");
+        assert_eq!(item(Language::Pt, "KPey · Chillhowl · tier não observado"), "KPey · Uivo Frio · tier não observado");
+        assert_eq!(item(Language::En, "Expert's Blazing Staff · T5.4"), "Expert's Blazing Staff · T5.4");
+        assert_eq!(item(Language::Pt, "Unknown thing"), "Unknown thing");
     }
 }

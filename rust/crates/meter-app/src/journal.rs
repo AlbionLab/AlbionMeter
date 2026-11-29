@@ -33,7 +33,7 @@ fn mode_label(mode: &str) -> &str {
 
 /// The catalog names an item whose tier was never seen with an English note; the note follows the language.
 fn item_name(name: &str, language: Language) -> String {
-    name.replace(" · tier not observed", &format!(" · {}", t(language, "tier not observed")))
+    crate::i18n::item(language, &name.replace(" · tier not observed", &format!(" · {}", t(language, "tier not observed"))))
 }
 
 /// The legend's chips split into rows that fit `width`: each chip is estimated from its label (12 px text, about 6.6 px a
@@ -1139,7 +1139,7 @@ impl Journal {
                     kind: "player".into(),
                     open: is_open,
                     name: member.name.as_ref().into(),
-                    sub: format!("{} · {}", seen.as_ref().map_or(&*member.weapon, |seen| seen.1.as_str()), plural(language, own.len(), "source", "sources")).into(),
+                    sub: format!("{} · {}", item_name(seen.as_ref().map_or(&*member.weapon, |seen| seen.1.as_str()), language), plural(language, own.len(), "source", "sources")).into(),
                     color: color(&member.color),
                     slot: "".into(),
                     damage: precise(language, member.damage).into(),
@@ -1229,7 +1229,7 @@ impl Journal {
                 kind: "player".into(),
                 open: is_open,
                 name: member.name.as_ref().into(),
-                sub: seen.as_ref().map_or(&*member.weapon, |seen| seen.1.as_str()).into(),
+                sub: item_name(seen.as_ref().map_or(&*member.weapon, |seen| seen.1.as_str()), language).into(),
                 cells: self.progression_cells.model(format!("p|{}", member.id), cells),
                 icon: identity.0,
                 has_icon: identity.1,
@@ -1309,7 +1309,7 @@ fn combat_weapon(language: Language, weapon: &str, items: &[SourceItem]) -> Opti
     let weapons: Vec<&SourceItem> = items.iter().filter(|item| item.first.slot.to_lowercase() == "mainhand" && item.first.item_index.is_some_and(|index| index != 0)).collect();
     let main = weapons.iter().max_by(|a, b| a.damage.total_cmp(&b.damage).then_with(|| a.healing.total_cmp(&b.healing)))?;
     let more = if weapons.len() > 1 { format!(" +{}", weapons.len() - 1) } else { String::new() };
-    Some(((*main).clone(), format!("{}{more} · {}", main.first.item, t(language, "seen in combat"))))
+    Some(((*main).clone(), format!("{}{more} · {}", item_name(&main.first.item, language), t(language, "seen in combat"))))
 }
 
 /// useExpanded: up to five players start open, more start closed.

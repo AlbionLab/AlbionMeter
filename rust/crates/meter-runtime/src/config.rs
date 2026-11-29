@@ -121,7 +121,19 @@ impl Config {
         {
             data.mobs = self.shipped_mobs();
         }
+        // Likewise the Portuguese item names, read by an import only since they were added.
+        if let Some(data) = &mut data
+            && data.item_names_pt.is_none()
+        {
+            data.item_names_pt = self.shipped_item_names();
+        }
         MapCatalog::new(data)
+    }
+
+    /// `assets/item-names-pt.json`: the Portuguese item names of the game version the meter was built with.
+    pub(crate) fn shipped_item_names(&self) -> Option<std::collections::BTreeMap<String, String>> {
+        let text = std::fs::read_to_string(self.assets.as_ref()?.join("item-names-pt.json")).ok()?;
+        serde_json::from_str(&text).ok()
     }
 
     /// `assets/mobs.json`: the mobs of the game version the meter was built with.

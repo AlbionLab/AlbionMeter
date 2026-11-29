@@ -370,7 +370,7 @@ fn catalog() -> Catalog {
             tier: if index % 5 == 0 { None } else { Some((index % 8 + 1) as u8) },
         })
         .collect();
-    Catalog { game_version: Some("albiononline-linux-full-1.32.030.345319".into()), imported_at: Some("2026-11-20T18:04:00Z".into()), weapons, maps, mobs: Vec::new() }
+    Catalog { game_version: Some("albiononline-linux-full-1.32.030.345319".into()), imported_at: Some("2026-11-20T18:04:00Z".into()), weapons, maps, mobs: Vec::new(), item_names_pt: crate::fixture::shipped_item_names() }
 }
 
 fn devices() -> DeviceList {

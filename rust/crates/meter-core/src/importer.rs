@@ -7,7 +7,7 @@ use cbc::cipher::block_padding::Pkcs7;
 use cbc::cipher::{BlockDecryptMut, KeyIvInit};
 use roxmltree::{Document, Node, ParsingOptions};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::io::Read;
 
@@ -141,8 +141,51 @@ pub fn import_maps(world: &[u8], items: Option<&[u8]>, localization: Option<&[u8
         weapons: Some(weapons),
         indexed_weapons: Some(indexed),
         mobs: None,
+        item_names_pt: match (items, localization) {
+            (Some(items), Some(localization)) => Some(import_item_names(items, localization)?),
+            _ => None,
+        },
     })
 }
+
+/// Reads items.bin and localization.bin: the Brazilian Portuguese name of every equipment item (one with a slot type),
+/// keyed by its English name, for showing names in the meter's language. Items without a Portuguese name are left out.
+pub fn import_item_names(items: &[u8], localization: &[u8]) -> Result<BTreeMap<String, String>> {
+    let text = open(items)?;
+    let document = parse(&text)?;
+    let keys: HashSet<String> = children(document.root_element())
+        .filter(|i| i.has_attribute("slottype"))
+        .filter_map(|i| attribute(i, "uniquename"))
+        .map(|id| format!("@ITEMS_{id}"))
+        .collect();
+    let mut names = BTreeMap::new();
+    let mut bases = BTreeMap::new();
+    for (english, portuguese) in read_localized(localization, &keys)?.into_values() {
+        let Some(portuguese) = portuguese.filter(|portuguese| *portuguese != english) else { continue };
+        // The meter also names an item without its tier ("Chillhowl" for "Elder's Chillhowl"): the same pair without the
+        // tier's English prefix and Portuguese suffix, when both are the same tier's.
+        if let Some((base, base_pt)) = TIER_WORDS.iter().find_map(|(prefix, suffix)| Some((english.strip_prefix(prefix)?, portuguese.strip_suffix(suffix)?))) {
+            bases.entry(base.to_owned()).or_insert_with(|| base_pt.to_owned());
+        }
+        names.entry(english).or_insert(portuguese);
+    }
+    for (base, base_pt) in bases {
+        names.entry(base).or_insert(base_pt);
+    }
+    Ok(names)
+}
+
+/// Each tier's word in an item's English name (a prefix) and in its Portuguese one (a suffix).
+const TIER_WORDS: [(&str, &str); 8] = [
+    ("Beginner's ", " do Calouro"),
+    ("Novice's ", " do Novato"),
+    ("Journeyman's ", " do Iniciante"),
+    ("Adept's ", " do Adepto"),
+    ("Expert's ", " do Perito"),
+    ("Master's ", " do Mestre"),
+    ("Grandmaster's ", " do Grão-mestre"),
+    ("Elder's ", " do Ancião"),
+];
 
 const TRIGGER_ATTRIBUTES: [&str; 11] = [
     "spell", "effect", "endeffect", "collisioneffect", "landscapecollisioneffect", "spellonhit", "spellonend", "spellonexpire", "spellontrigger",

@@ -451,6 +451,7 @@ pub(crate) fn catalog(maps: &MapCatalog) -> Option<feed::Catalog> {
         weapons: data.weapons.iter().flatten().map(|weapon| feed::CatalogEntry { id: weapon.id.as_str().into(), name: weapon.name.as_str().into(), group: weapon.family.as_str().into(), tier: tier(weapon.tier) }).collect(),
         maps: data.maps.iter().map(|map| feed::CatalogEntry { id: map.id.as_str().into(), name: map.name.as_str().into(), group: map.kind.as_str().into(), tier: tier(map.tier) }).collect(),
         mobs: data.mobs.iter().flatten().map(mob_entry).collect(),
+        item_names_pt: Arc::new(data.item_names_pt.clone().unwrap_or_default()),
     })
 }
 
@@ -520,6 +521,9 @@ pub(crate) fn import_catalog(config: &Config, folder: &Path) -> Result<MapCatalo
         .flatten()
         .and_then(|mobs| meter_core::importer::import_mobs(&mobs, localization.as_deref()).ok())
         .or_else(|| config.shipped_mobs());
+    if data.item_names_pt.is_none() {
+        data.item_names_pt = config.shipped_item_names();
+    }
     let mut catalog = MapCatalog::default();
     catalog.save(config.maps_path(), data.clone()).map_err(|error| error.to_string())?;
     Ok(data)

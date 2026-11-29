@@ -118,3 +118,25 @@ fn mobs_are_read_in_file_order_with_their_english_and_portuguese_names() {
     assert_eq!((read[1].index, read[1].name.as_str(), read[1].name_pt.as_deref(), read[1].category.as_str()), (1, "Undead Training Dummy", None, "standard"));
     assert!(meter_core::importer::import_mobs(&encrypt("<items/>"), None).is_err());
 }
+
+#[test]
+fn equipment_names_are_read_in_portuguese_with_and_without_their_tier() {
+    let items = encrypt(concat!(
+        "<items><weapon uniquename='T8_MAIN_FROSTSTAFF_AVALON' slottype='mainhand'/>",
+        "<weapon uniquename='T5_2H_FIRESTAFF' slottype='mainhand'/>",
+        "<simpleitem uniquename='T4_RUNE'/></items>"
+    ));
+    let localization = encrypt(concat!(
+        "<tmx><body>",
+        "<tu tuid='@ITEMS_T8_MAIN_FROSTSTAFF_AVALON'><tuv xml:lang='EN-US'><seg>Elder's Chillhowl</seg></tuv><tuv xml:lang='PT-BR'><seg>Uivo Frio do Ancião</seg></tuv></tu>",
+        "<tu tuid='@ITEMS_T5_2H_FIRESTAFF'><tuv xml:lang='EN-US'><seg>Expert's Great Fire Staff</seg></tuv></tu>",
+        "<tu tuid='@ITEMS_T4_RUNE'><tuv xml:lang='EN-US'><seg>Rune</seg></tuv><tuv xml:lang='PT-BR'><seg>Runa</seg></tuv></tu>",
+        "</body></tmx>"
+    ));
+    let names = meter_core::importer::import_item_names(&items, &localization).unwrap();
+    assert_eq!(names.get("Elder's Chillhowl").map(String::as_str), Some("Uivo Frio do Ancião"));
+    // The name without its tier, as the meter shows an item whose tier was not seen.
+    assert_eq!(names.get("Chillhowl").map(String::as_str), Some("Uivo Frio"));
+    // No Portuguese name, and items that are not equipment, are left out.
+    assert!(!names.contains_key("Expert's Great Fire Staff") && !names.contains_key("Rune"));
+}

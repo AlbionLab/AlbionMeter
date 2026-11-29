@@ -790,7 +790,9 @@ component LoadoutTable {
             HorizontalLayout {
                 padding-left: 30px;
                 padding-right: 14px;
-                Th { horizontal-stretch: 2.6; min-width: 0px; preferred-width: 0px; text: T.s("PLAYER / ITEM"); }
+                // Names get most of the width (item names are long), and a gap keeps the slot from touching them.
+                Th { horizontal-stretch: 4; min-width: 0px; preferred-width: 0px; text: T.s("PLAYER / ITEM"); }
+                Rectangle { width: 14px; }
                 Th { width: 112px; text: T.s("SLOT"); }
                 Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("DAMAGE"); horizontal-alignment: right; }
                 // The share columns are wider than the numbers: "PARTICIPAÇÃO" did not fit in an equal one.
@@ -812,7 +814,7 @@ component LoadoutTable {
                 padding-left: 30px;
                 padding-right: 14px;
                 HorizontalLayout {
-                    horizontal-stretch: 2.6;
+                    horizontal-stretch: 4;
                     min-width: 0px;
                     preferred-width: 0px;
                     padding-left: row.kind == "player" ? 0px : 10px;
@@ -836,6 +838,7 @@ component LoadoutTable {
                         if row.sub != "": Text { text: row.sub; color: Theme.muted; font-size: 11px; overflow: elide; min-width: 0px; preferred-width: 0px; }
                     }
                 }
+                Rectangle { width: 14px; }
                 Text { width: 112px; text: row.slot; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
                 Td { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: row.damage; }
                 // A share cell without a bar keeps an empty filler: a layout with no child does not stretch, and its column's

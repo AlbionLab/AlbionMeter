@@ -926,7 +926,7 @@ impl Journal {
             Vec::new()
         };
         sync(&self.series, series);
-        let legend: Vec<LegendRow> = keys.iter().map(|key| LegendRow { name: key.1.as_str().into(), color: key.2 }).collect();
+        let legend: Vec<LegendRow> = keys.iter().map(|key| LegendRow { name: item_name(&key.1, language).into(), color: key.2 }).collect();
         sync(&self.legend, legend);
         let second = self.pinned.unwrap_or(plot.latest);
         let point = bucket(timeline, second, resolution);

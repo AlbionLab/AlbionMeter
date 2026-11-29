@@ -381,6 +381,7 @@ pub(crate) const PT: &[(&str, &str)] = &[
     ("{place} · Ranked by {metric}", "{place} · Ordenado por {metric}"),
     ("{rate} {unit} · {count} players", "{rate} {unit} · {count} jogadores"),
     ("{share} of dungeon", "{share} da dungeon"),
+    ("{share} of player", "{share} do jogador"),
     ("{total} total · {rate} party {unit}", "{total} no total · {rate} {unit} da party"),
     ("← → Move cursor · Expand a player to inspect items", "← → Movem o cursor · Expanda um jogador para ver os itens"),
 ];

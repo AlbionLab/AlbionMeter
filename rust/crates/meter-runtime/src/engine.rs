@@ -416,6 +416,13 @@ impl Engine {
                 }
             }
             Command::OpenDungeon(id) => self.open_dungeon(&id),
+            Command::DeleteDungeon(id) => {
+                if !self.live_dungeons().iter().any(|run| *run.id == *id) {
+                    self.saved_runs.remove(&*id);
+                    let live = self.live_dungeon_summaries();
+                    self.job(StoreJob::DeleteDungeon(id.to_string(), live));
+                }
+            }
             Command::ExportHistory { dungeon, to } => {
                 match &dungeon {
                     None => self.save(),
@@ -1262,6 +1269,14 @@ impl Engine {
     }
 
     /// `GET /api/dungeons`: the runs of this capture first, then the saved ones; and the open run while it is live.
+    /// The runs of the live capture, newest first, as listed before the saved ones.
+    fn live_dungeon_summaries(&mut self) -> Vec<meter_store::DungeonSummary> {
+        let live = self.live_dungeons();
+        let mut current: Vec<&Arc<DungeonRunSnapshot>> = live.iter().filter(|run| run.status != "idle").collect();
+        current.sort_by_key(|run| std::cmp::Reverse(run.started_at));
+        current.iter().map(|run| resolve::dungeon_summary(run)).collect()
+    }
+
     fn publish_dungeons(&mut self, force: bool) {
         if !force && self.last_dungeons.is_some_and(|published| published.elapsed() < DUNGEONS_PUBLISH_EVERY) {
             return;
@@ -1271,9 +1286,7 @@ impl Engine {
             return;
         }
         self.last_dungeons = Some(Instant::now());
-        let mut current: Vec<&Arc<DungeonRunSnapshot>> = live.iter().filter(|run| run.status != "idle").collect();
-        current.sort_by_key(|run| std::cmp::Reverse(run.started_at));
-        let summaries = current.iter().map(|run| resolve::dungeon_summary(run)).collect();
+        let summaries = self.live_dungeon_summaries();
         self.job(StoreJob::Dungeons(summaries));
         // The open run again only when the report it comes from is new.
         if let Some(open) = &self.open_dungeon

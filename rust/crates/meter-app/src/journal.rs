@@ -631,6 +631,16 @@ impl Journal {
         self.refresh();
     }
 
+    /// The open run, being deleted: forgotten, so the list that comes back without it opens its first run (or shows
+    /// the empty state).
+    pub fn forget_open_run(&mut self) -> Option<Arc<str>> {
+        let id = self.run.as_ref().map(|run| run.summary.id.clone())?;
+        self.selected = None;
+        self.run = None;
+        self.refresh();
+        Some(id)
+    }
+
     pub fn run(&mut self, run: Arc<DungeonRun>) {
         if self.run.as_ref().is_none_or(|previous| previous.summary.id != run.summary.id) {
             self.inspector_items.clear();

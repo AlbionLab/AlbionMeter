@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Shell } from "state.slint";
+import { Shell, MeterState } from "state.slint";
 import { CopyButton } from "copy.slint";
 import { T } from "i18n.slint";
 import { Icon, Icons } from "icons.slint";
@@ -366,6 +366,14 @@ component RunActions inherits HorizontalLayout {
     Button { y: 0; text: T.s(JournalState.exporting ? "Exporting…" : "Export dungeon"); enabled: !JournalState.exporting; clicked => { JournalState.export-run(); } }
     Button { y: 0; text: T.s(JournalState.link-copied ? "Link copied" : "Copy link"); tooltip: T.s("Copy a link to this run"); clicked => { JournalState.copy-link(); } }
     if JournalState.has-totals: Button { y: 0; text: T.s("Open combat details"); clicked => { root.open-details(); } }
+    // A saved run can be deleted (after a confirmation); the run being recorded cannot.
+    if JournalState.run-status != "running" && JournalState.run-status != "paused": Button {
+        y: 0;
+        text: T.s("Delete run");
+        icon: Icons.stop;
+        variant: "danger";
+        clicked => { MeterState.confirm = "delete-run"; }
+    }
 }
 
 component RunHero inherits Panel {
@@ -789,12 +797,13 @@ component LoadoutTable {
                 padding-left: 30px;
                 padding-right: 14px;
                 Th { horizontal-stretch: 2.6; min-width: 0px; preferred-width: 0px; text: T.s("PLAYER / ITEM"); }
-                Th { width: 80px; text: T.s("SLOT"); }
+                Th { width: 112px; text: T.s("SLOT"); }
                 Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("DAMAGE"); horizontal-alignment: right; }
-                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("    SHARE"); }
+                // The share columns are wider than the numbers: "PARTICIPAÇÃO" did not fit in an equal one.
+                Th { horizontal-stretch: 1.5; min-width: 0px; preferred-width: 0px; text: T.s("    SHARE"); }
                 Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("DPS"); horizontal-alignment: right; }
                 Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("HEALING"); horizontal-alignment: right; }
-                Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("    SHARE"); }
+                Th { horizontal-stretch: 1.5; min-width: 0px; preferred-width: 0px; text: T.s("    SHARE"); }
                 Th { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: T.s("HPS"); horizontal-alignment: right; }
             }
             Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
@@ -815,24 +824,32 @@ component LoadoutTable {
                     padding-left: row.kind == "player" ? 0px : 10px;
                     spacing: 10px;
                     if row.kind != "empty": ItemIcon { icon: row.icon; has-icon: row.has-icon; tier: row.tier; }
+                    // No text of the row asks for its own width (an elided line still did, by its length), so every row's
+                    // columns line up under the headers whatever the names and sources say.
                     VerticalLayout {
                         alignment: center;
                         spacing: 2px;
                         horizontal-stretch: 1;
+                        min-width: 0px;
+                        preferred-width: 0px;
                         HorizontalLayout {
                             spacing: 8px;
+                            min-width: 0px;
+                            preferred-width: 0px;
                             if row.kind == "player": Rectangle { width: 9px; height: 9px; y: (parent.height - 9px) / 2; border-radius: 3px; background: row.color; }
-                            Text { text: row.name; color: row.kind == "player" ? Theme.text : row.kind == "empty" ? Theme.muted : Theme.text-2; font-size: 13px; font-weight: row.kind == "player" ? 600 : 400; overflow: elide; horizontal-stretch: 1; }
+                            Text { text: row.name; color: row.kind == "player" ? Theme.text : row.kind == "empty" ? Theme.muted : Theme.text-2; font-size: 13px; font-weight: row.kind == "player" ? 600 : 400; overflow: elide; horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; }
                         }
-                        if row.sub != "": Text { text: row.sub; color: Theme.muted; font-size: 11px; overflow: elide; }
+                        if row.sub != "": Text { text: row.sub; color: Theme.muted; font-size: 11px; overflow: elide; min-width: 0px; preferred-width: 0px; }
                     }
                 }
                 Text { width: 112px; text: row.slot; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
                 Td { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: row.damage; }
-                HorizontalLayout { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; padding-left: 14px; if row.damage-bar: ShareBar { min-width: 0px; value: row.damage-share; color: row.bar-color; y: (parent.height - self.height) / 2; } }
+                // A share cell without a bar keeps an empty filler: a layout with no child does not stretch, and its column's
+                // width went to the others, shifting the rest of the row away from the headers.
+                HorizontalLayout { horizontal-stretch: 1.5; min-width: 0px; preferred-width: 0px; padding-left: 14px; if row.damage-bar: ShareBar { min-width: 0px; value: row.damage-share; color: row.bar-color; y: (parent.height - self.height) / 2; } if !row.damage-bar: Rectangle { } }
                 Td { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: row.dps; }
                 Td { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: row.healing; }
-                HorizontalLayout { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; padding-left: 14px; if row.healing-bar: ShareBar { min-width: 0px; value: row.healing-share; color: row.bar-color; y: (parent.height - self.height) / 2; } }
+                HorizontalLayout { horizontal-stretch: 1.5; min-width: 0px; preferred-width: 0px; padding-left: 14px; if row.healing-bar: ShareBar { min-width: 0px; value: row.healing-share; color: row.bar-color; y: (parent.height - self.height) / 2; } if !row.healing-bar: Rectangle { } }
                 Td { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: row.hps; }
             }
             Rectangle { y: parent.height - 1px; height: 1px; background: Theme.row; }

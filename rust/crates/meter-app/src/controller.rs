@@ -736,6 +736,11 @@ impl Controller {
             "reset" => self.run_record(Command::NewRecord),
             "end" => self.run_record(Command::StopRecord),
             "disconnect" => self.send(Command::LabDisconnect),
+            "delete-run" => {
+                if let Some(id) = self.journal.forget_open_run() {
+                    self.send(Command::DeleteDungeon(id));
+                }
+            }
             _ => {}
         }
     }

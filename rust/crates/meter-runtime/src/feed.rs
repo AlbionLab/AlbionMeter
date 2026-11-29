@@ -326,6 +326,8 @@ pub enum Command {
     LabDisconnect,
     ImportCatalog(PathBuf),
     OpenDungeon(Arc<str>),
+    /// Deletes a saved dungeon run and its floor encounters; the run being recorded is never deleted.
+    DeleteDungeon(Arc<str>),
     ExportHistory { dungeon: Option<Arc<str>>, to: PathBuf },
     ImportHistory(PathBuf),
     Icon(Arc<str>),

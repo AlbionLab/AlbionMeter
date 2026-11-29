@@ -498,6 +498,8 @@ impl MeterFeed for FakeFeed {
                             publish(FeedEvent::Catalog(Arc::new(catalog)));
                         }
                         Command::OpenDungeon(_) => publish(FeedEvent::Dungeon(fight.dungeon())),
+                        // The simulated fight's one run is the live one, which is never deleted.
+                        Command::DeleteDungeon(_) => {}
                         Command::ExportHistory { to, .. } => {
                             publish(FeedEvent::HistoryMessage { text: format!("Exported to {}", to.display()), error: false });
                         }

@@ -461,3 +461,19 @@ fn each_view_keeps_its_own_scroll_position() {
     settle();
     assert_eq!(shell.get_scroll_y(), -120.0);
 }
+
+#[test]
+fn a_saved_run_is_deleted_after_a_confirmation_and_escape_keeps_it() {
+    let ui = start("journal", Language::En);
+    let meter = ui.app.global::<MeterState>();
+    let _ = ui.commands();
+    ui.activate("Delete run");
+    assert_eq!(meter.get_confirm(), "delete-run", "deleting asks first");
+    ui.key(Key::Escape);
+    assert_eq!(meter.get_confirm(), "");
+    assert!(ui.commands().is_empty(), "cancelled: nothing deleted");
+    ui.activate("Delete run");
+    ui.key(Key::Return);
+    assert_eq!(ui.commands(), [Command::DeleteDungeon("run-1".into())]);
+    assert_eq!(meter.get_confirm(), "");
+}

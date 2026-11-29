@@ -110,6 +110,7 @@ export component ConfirmModal inherits Rectangle {
     in property <string> kind: MeterState.confirm;
     private property <bool> reset: kind == "reset";
     private property <bool> unlink: kind == "disconnect";
+    private property <bool> delete-run: kind == "delete-run";
     background: #00000099;
     TouchArea { clicked => { MeterState.confirm = ""; } }
     FocusScope {
@@ -142,14 +143,14 @@ export component ConfirmModal inherits Rectangle {
                 Icon { d: reset ? Icons.history : Icons.stop; size: 20px; color: reset ? Theme.warn : Theme.bad; }
             }
             Text {
-                text: unlink ? T.s("Disconnect this PC from your AlbionLab account?") : T.s(reset ? "Reset the count?" : "End the session?");
+                text: unlink ? T.s("Disconnect this PC from your AlbionLab account?") : T.s(delete-run ? "Delete this run?" : reset ? "Reset the count?" : "End the session?");
                 color: Theme.text;
                 font-size: unlink ? 14px : 16px;
                 font-weight: 600;
                 wrap: word-wrap;
             }
             if !unlink: Text {
-                text: T.s(reset ? "This clears the damage, healing and time of the current record. The players and the AlbionLab session stay." : "This finishes this session and its AlbionLab live session. Press Play to start a new one.");
+                text: T.s(delete-run ? "This removes the run and its floors from the meter's history. The AlbionLab session it was published in stays." : reset ? "This clears the damage, healing and time of the current record. The players and the AlbionLab session stay." : "This finishes this session and its AlbionLab live session. Press Play to start a new one.");
                 color: Theme.text-2;
                 font-size: 13px;
                 wrap: word-wrap;
@@ -160,7 +161,7 @@ export component ConfirmModal inherits Rectangle {
                 alignment: end;
                 Button { text: T.s("Cancel"); clicked => { MeterState.confirm = ""; } }
                 Button {
-                    text: unlink ? T.s("Disconnect account") : T.s(reset ? "Reset" : "End session");
+                    text: unlink ? T.s("Disconnect account") : T.s(delete-run ? "Delete run" : reset ? "Reset" : "End session");
                     icon: unlink ? "" : reset ? Icons.history : Icons.stop;
                     variant: reset ? "hold" : "danger-solid";
                     clicked => { MeterState.confirmed(kind); }

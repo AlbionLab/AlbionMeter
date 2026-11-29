@@ -55,6 +55,8 @@ pub(crate) enum StoreJob {
     /// The runs of the live capture, to list before the saved ones.
     Dungeons(Vec<meter_store::DungeonSummary>),
     Dungeon(String),
+    /// Deletes a saved run, then lists the runs again (the live ones first, as `Dungeons`).
+    DeleteDungeon(String, Vec<meter_store::DungeonSummary>),
     Export { dungeon: Option<String>, to: PathBuf },
     Import(PathBuf),
     /// Answered once every job sent before it is done.
@@ -159,6 +161,10 @@ impl StoreWorker {
                 }
             }
             StoreJob::Dungeons(current) => self.dungeons(current, false),
+            StoreJob::DeleteDungeon(id, current) => {
+                report("Failed to delete the dungeon run", self.store.delete_dungeon(&id).map(|_| ()));
+                self.dungeons(current, true);
+            }
             StoreJob::Dungeon(id) => {
                 let names = self.shared.names();
                 if let Ok(Some(value)) = self.store.get_dungeon::<Value>(&id)

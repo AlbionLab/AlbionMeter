@@ -439,3 +439,25 @@ fn ignoring_a_mob_hit_recently_sends_the_list_and_marks_it_in_both_lists() {
     assert_eq!(ui.commands(), [Command::IgnoreMobs(vec![])]);
     assert_eq!(catalog.get_ignored_count(), 0);
 }
+
+#[test]
+fn each_view_keeps_its_own_scroll_position() {
+    let ui = start("meter-damage", Language::En);
+    let shell = ui.app.global::<Shell>();
+    let settle = || {
+        slint::platform::update_timers_and_animations();
+        mock_elapsed_time(Duration::from_millis(16));
+    };
+    shell.set_scroll_y(-300.0);
+    ui.click("Capture");
+    settle();
+    assert_eq!(shell.get_view(), "capture");
+    assert_eq!(shell.get_scroll_y(), 0.0, "a view opened for the first time starts at the top");
+    shell.set_scroll_y(-120.0);
+    ui.click("Meter");
+    settle();
+    assert_eq!(shell.get_scroll_y(), -300.0, "going back puts the view where it was left");
+    ui.click("Capture");
+    settle();
+    assert_eq!(shell.get_scroll_y(), -120.0);
+}

@@ -25,6 +25,21 @@ export global Shell {
     in-out property <length> window-height: 820px;
     // The main area's scroll offset (≤ 0), shared so a screen can be compared further down.
     in-out property <length> scroll-y;
+    // Each view keeps its own scroll position, so scrolling one never moves another: open() remembers where the view
+    // being left was and puts the new one back where it was (the top the first time).
+    in-out property <length> meter-y;
+    in-out property <length> capture-y;
+    in-out property <length> game-y;
+    in-out property <length> journal-y;
+    public function open(target: string) {
+        if view == target { return; }
+        if view == "meter" { meter-y = scroll-y; }
+        if view == "capture" { capture-y = scroll-y; }
+        if view == "game" { game-y = scroll-y; }
+        if view == "journal" { journal-y = scroll-y; }
+        view = target;
+        scroll-y = target == "meter" ? meter-y : target == "capture" ? capture-y : target == "game" ? game-y : target == "journal" ? journal-y : 0px;
+    }
     in-out property <string> view: "meter";
     // connecting | connected | reconnecting | disconnected
     in property <string> connection: "connecting";

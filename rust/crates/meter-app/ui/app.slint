@@ -57,7 +57,7 @@ export component AppWindow inherits Window {
                 spacing: 14px;
                 alignment: start;
                 if Shell.error != "": Banner { text: Shell.error; action: T.s("Dismiss"); act => { Shell.dismiss-error(); } }
-                if Shell.view != "capture" && (MeterState.notice-failed || MeterState.notice-pending != ""): CaptureNotice { open-capture => { Shell.view = "capture"; } }
+                if Shell.view != "capture" && (MeterState.notice-failed || MeterState.notice-pending != ""): CaptureNotice { open-capture => { Shell.open("capture"); } }
                 if Shell.view == "meter": MeterView { }
                 if Shell.view == "capture": CaptureView { }
                 if Shell.view == "game": GameView { }

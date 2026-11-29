@@ -102,10 +102,10 @@ export component Header inherits Rectangle {
         Segmented {
             y: (parent.height - self.height) / 2;
             height: 32px;
-            SegButton { icon: Icons.activity; text: compact ? "" : T.s("Meter"); label: T.s("Meter"); pad: compact ? 10px : 12px; active: Shell.view == "meter"; clicked => { Shell.view = "meter"; } }
-            SegButton { icon: Icons.database; text: compact ? "" : T.s("Capture"); label: T.s("Capture"); pad: compact ? 10px : 12px; active: Shell.view == "capture"; clicked => { Shell.view = "capture"; } }
-            SegButton { icon: Icons.sword; text: compact ? "" : T.s("Game data"); label: T.s("Game data"); pad: compact ? 10px : 12px; active: Shell.view == "game"; clicked => { Shell.view = "game"; } }
-            if Shell.journal-enabled: SegButton { icon: Icons.layers; text: compact ? "" : "Dungeons"; label: "Dungeons"; pad: compact ? 10px : 12px; active: Shell.view == "journal"; clicked => { Shell.view = "journal"; } }
+            SegButton { icon: Icons.activity; text: compact ? "" : T.s("Meter"); label: T.s("Meter"); pad: compact ? 10px : 12px; active: Shell.view == "meter"; clicked => { Shell.open("meter"); } }
+            SegButton { icon: Icons.database; text: compact ? "" : T.s("Capture"); label: T.s("Capture"); pad: compact ? 10px : 12px; active: Shell.view == "capture"; clicked => { Shell.open("capture"); } }
+            SegButton { icon: Icons.sword; text: compact ? "" : T.s("Game data"); label: T.s("Game data"); pad: compact ? 10px : 12px; active: Shell.view == "game"; clicked => { Shell.open("game"); } }
+            if Shell.journal-enabled: SegButton { icon: Icons.layers; text: compact ? "" : "Dungeons"; label: "Dungeons"; pad: compact ? 10px : 12px; active: Shell.view == "journal"; clicked => { Shell.open("journal"); } }
         }
         Segmented {
             y: (parent.height - self.height) / 2;

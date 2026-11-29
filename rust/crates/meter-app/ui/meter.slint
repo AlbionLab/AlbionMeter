@@ -533,7 +533,7 @@ component BarsPanel inherits Panel {
             }
             if !idle && !traffic: HorizontalLayout {
                 alignment: center;
-                Button { text: T.s("Open Capture"); icon: Icons.database; clicked => { Shell.view = "capture"; } }
+                Button { text: T.s("Open Capture"); icon: Icons.database; clicked => { Shell.open("capture"); } }
             }
         }
         if MeterState.bars.length > 0: VerticalLayout {

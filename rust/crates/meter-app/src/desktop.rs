@@ -71,15 +71,28 @@ pub fn can_pin() -> bool {
 }
 
 /// The mobs (unique names) whose damage taken is not counted, as saved in settings.json.
+/// The mobs whose damage is left out, by unique name: their own file, `ignored-mobs.json` (a JSON list), read once at
+/// start and rewritten whole on each change; the list itself lives in memory. A list saved by an earlier build in
+/// settings.json is read when the file does not exist yet.
 pub fn ignored_mobs() -> Vec<String> {
-    let saved = config_dir().map(|dir| read_json(&dir.join("settings.json")));
-    let list = saved.as_ref().and_then(|settings| settings.get("ignoredMobs")).and_then(|value| value.as_array());
-    list.map(|list| list.iter().filter_map(|id| id.as_str().map(String::from)).collect()).unwrap_or_default()
+    let Some(dir) = config_dir() else { return Vec::new() };
+    let strings = |value: &serde_json::Value| value.as_array().map(|list| list.iter().filter_map(|id| id.as_str().map(String::from)).collect::<Vec<_>>());
+    match std::fs::read(dir.join(IGNORED_MOBS)) {
+        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes).ok().as_ref().and_then(strings).unwrap_or_default(),
+        Err(_) => read_json(&dir.join("settings.json")).get("ignoredMobs").and_then(strings).unwrap_or_default(),
+    }
 }
 
+const IGNORED_MOBS: &str = "ignored-mobs.json";
+
+/// Written to a temporary file and renamed over the old one, so a crash mid-write never leaves a half list.
 pub fn save_ignored_mobs(mobs: &[String]) {
-    if let Some(dir) = config_dir() {
-        write_json(&dir.join("settings.json"), serde_json::Map::from_iter([("ignoredMobs".into(), mobs.into())]));
+    let Some(dir) = config_dir() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let Ok(text) = serde_json::to_vec_pretty(mobs) else { return };
+    let temporary = dir.join(format!("{IGNORED_MOBS}.tmp"));
+    if std::fs::write(&temporary, text).is_ok() {
+        let _ = std::fs::rename(&temporary, dir.join(IGNORED_MOBS));
     }
 }
 

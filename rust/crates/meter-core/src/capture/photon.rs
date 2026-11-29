@@ -2,7 +2,8 @@
 
 use super::network::{Flow, UdpDatagram, is_game_port};
 use crate::cs::CsMap;
-use std::collections::{HashMap, HashSet, VecDeque};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::VecDeque;
 use std::fmt;
 use std::sync::Arc;
 
@@ -69,7 +70,7 @@ impl PhotonMessage {
 struct Assembly {
     bytes: Vec<u8>,
     received: Vec<bool>,
-    parts: HashMap<u32, (u32, usize)>,
+    parts: FxHashMap<u32, (u32, usize)>,
     expected_fragments: u32,
     count: usize,
     timestamp: i64,
@@ -83,10 +84,13 @@ const WINDOW: usize = 32_768;
 /// not allocate; read them with [`PhotonTransport::payload`] until the next `decode`.
 #[derive(Default)]
 pub struct PhotonTransport {
-    connections: HashMap<ConnectionKey, u32>,
+    connections: FxHashMap<ConnectionKey, u32>,
     names: Vec<Connection>,
     assemblies: CsMap<AssemblyKey, Assembly>,
-    seen: HashSet<CommandKey>,
+    /// No pending assembly is older than this (a lower bound: removals leave it as is), so the 15 s expiry is skipped
+    /// while nothing can be stale.
+    oldest_assembly: i64,
+    seen: FxHashSet<CommandKey>,
     seen_order: VecDeque<CommandKey>,
     latest_timestamp: i64,
     arena: Vec<u8>,
@@ -131,7 +135,11 @@ fn validate(mut bytes: &[u8]) -> Option<&'static str> {
 impl PhotonTransport {
     /// The dedup window (32 768 commands) is allocated up front, so a long capture never grows it packet by packet.
     pub fn new() -> Self {
-        Self { seen: HashSet::with_capacity(WINDOW + 1), seen_order: VecDeque::with_capacity(WINDOW + 1), ..Self::default() }
+        Self {
+            seen: FxHashSet::with_capacity_and_hasher(WINDOW + 1, Default::default()),
+            seen_order: VecDeque::with_capacity(WINDOW + 1),
+            ..Self::default()
+        }
     }
 
     pub fn pending_assemblies(&self) -> usize {
@@ -203,9 +211,12 @@ impl PhotonTransport {
     fn decode_into(&mut self, datagram: &UdpDatagram<'_>) -> &'static str {
         self.latest_timestamp = self.latest_timestamp.max(datagram.timestamp_us);
         let latest = self.latest_timestamp;
-        let before = self.assemblies.len();
-        self.assemblies.retain(|_, assembly| latest - assembly.timestamp <= 15_000_000);
-        self.expired_assemblies += (before - self.assemblies.len()) as i64;
+        if !self.assemblies.is_empty() && latest - self.oldest_assembly > 15_000_000 {
+            let before = self.assemblies.len();
+            self.assemblies.retain(|_, assembly| latest - assembly.timestamp <= 15_000_000);
+            self.expired_assemblies += (before - self.assemblies.len()) as i64;
+            self.oldest_assembly = self.assemblies.iter().map(|(_, assembly)| assembly.timestamp).min().unwrap_or(i64::MAX);
+        }
         let mut bytes = datagram.payload;
         if let Some(status) = validate(bytes) {
             return status;
@@ -258,12 +269,13 @@ impl PhotonTransport {
                             Assembly {
                                 bytes: vec![0; total as usize],
                                 received: vec![false; total as usize],
-                                parts: HashMap::new(),
+                                parts: FxHashMap::default(),
                                 expected_fragments: fragments,
                                 count: 0,
                                 timestamp: latest,
                             },
                         );
+                        self.oldest_assembly = self.oldest_assembly.min(latest);
                     }
                     let assembly = self.assemblies.get_mut(&key).unwrap();
                     if assembly.bytes.len() != total as usize

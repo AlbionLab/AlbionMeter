@@ -3,7 +3,7 @@
 
 use serde::{Serialize, Serializer};
 use std::borrow::Borrow;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::fmt;
 use std::hash::Hash;
 
@@ -17,7 +17,7 @@ pub struct CsMap<K, V, const LINEAR: usize = LINEAR_LIMIT> {
     free: Vec<usize>,
     len: usize,
     #[allow(clippy::box_collection)] // boxed: a map without an index (most of them) stays 8 bytes smaller
-    index: Option<Box<HashMap<K, usize>>>,
+    index: Option<Box<FxHashMap<K, usize>>>,
 }
 
 pub const LINEAR_LIMIT: usize = 16;
@@ -85,7 +85,7 @@ impl<K: Hash + Eq + Clone, V, const LINEAR: usize> CsMap<K, V, LINEAR> {
                 index.insert(key.clone(), slot);
             }
             None if self.len > LINEAR => {
-                let mut index: HashMap<K, usize> =
+                let mut index: FxHashMap<K, usize> =
                     self.slots.iter().enumerate().filter_map(|(i, s)| s.as_ref().map(|(k, _)| (k.clone(), i))).collect();
                 index.insert(key.clone(), slot);
                 self.index = Some(Box::new(index));

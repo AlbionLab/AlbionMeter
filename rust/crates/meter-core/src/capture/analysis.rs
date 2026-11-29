@@ -131,10 +131,13 @@ enum FlowKey {
     Other,
 }
 
-fn increment(counters: &mut CsMap<Counter, i64>, mut name: Counter) {
-    if !counters.contains_key(&name) && counters.len() >= 512 {
-        name = Counter::Named("otherCounters");
+fn increment(counters: &mut CsMap<Counter, i64>, name: Counter) {
+    // One lookup for the counter that already exists, which is nearly every call.
+    if let Some(value) = counters.get_mut(&name) {
+        *value += 1;
+        return;
     }
+    let name = if counters.len() >= 512 { Counter::Named("otherCounters") } else { name };
     match counters.get_mut(&name) {
         Some(value) => *value += 1,
         None => counters.insert(name, 1),

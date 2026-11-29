@@ -170,8 +170,9 @@ impl StoreWorker {
             StoreJob::Dungeon(id) => {
                 let names = self.shared.names();
                 if let Ok(Some(value)) = self.store.get_dungeon::<Value>(&id)
-                    && let Some(run) = resolve::run_of(&names, &value)
+                    && let Some(mut run) = resolve::run_of(&names, &value)
                 {
+                    run.summary.status = ended(&run.summary.status).into();
                     (self.publish)(FeedEvent::Dungeon(Arc::new(run)));
                 }
             }
@@ -258,7 +259,10 @@ impl StoreWorker {
     /// `GET /api/dungeons`, published only when the list changed.
     fn dungeons(&mut self, current: Vec<meter_store::DungeonSummary>, force: bool) {
         let stored = self.store.list_dungeons().unwrap_or_default();
-        let stored: Vec<_> = stored.into_iter().filter(|run| !current.iter().any(|active| active.id == run.id)).collect();
+        let mut stored: Vec<_> = stored.into_iter().filter(|run| !current.iter().any(|active| active.id == run.id)).collect();
+        for run in &mut stored {
+            run.status = ended(&run.status).into();
+        }
         let mut list = current;
         list.extend(stored);
         list.truncate(100);
@@ -268,6 +272,12 @@ impl StoreWorker {
         (self.publish)(FeedEvent::Dungeons(Arc::new(list.iter().map(resolve::summary_of).collect())));
         self.listed = Some(list);
     }
+}
+
+/// A run read back from the history is never the one being recorded (the engine serves that one itself): one saved as
+/// running or paused was left so by a meter that closed mid-run, and it is shown as finished instead of still running.
+fn ended(status: &str) -> &str {
+    if matches!(status, "running" | "paused") { "completed" } else { status }
 }
 
 /// Runs the store jobs one after another on tokio's blocking pool.
@@ -600,6 +610,13 @@ impl Services {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_run_read_back_from_the_history_is_never_shown_running() {
+        assert_eq!(super::ended("running"), "completed");
+        assert_eq!(super::ended("paused"), "completed");
+        assert_eq!(super::ended("completed"), "completed");
+    }
+
     use super::*;
 
     fn record(id: &str, empty_too: bool) -> StoreJob {

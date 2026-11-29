@@ -321,6 +321,25 @@ impl EncounterStore {
         self.summaries(&format!("SELECT summary FROM dungeon_runs ORDER BY started_at DESC LIMIT {RETAINED_DUNGEONS}"))
     }
 
+    /// Deletes a dungeon run and the encounters of its floors, saved as rows of their own; the session record the run
+    /// was played in is left alone. Returns whether the run was there.
+    pub fn delete_dungeon(&self, id: &str) -> Result<bool> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let json: Option<String> = transaction.query_row("SELECT snapshot FROM dungeon_runs WHERE id = $id", [id], |row| row.get(0)).optional()?;
+        let Some(json) = json else { return Ok(false) };
+        let run: Value = serde_json::from_str(&json)?;
+        let floors = run.get("floors").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        for encounter in floors.iter().filter_map(|floor| floor.get("encounters")?.as_array()).flatten() {
+            if let Some(encounter) = encounter.get("id").and_then(Value::as_str) {
+                transaction.execute("DELETE FROM encounters WHERE id = $id", [encounter])?;
+            }
+        }
+        transaction.execute("DELETE FROM dungeon_runs WHERE id = $id", [id])?;
+        transaction.commit()?;
+        Ok(true)
+    }
+
     pub fn get_dungeon<T: DeserializeOwned>(&self, id: &str) -> Result<Option<T>> {
         let json: Option<String> = self.connection().query_row("SELECT snapshot FROM dungeon_runs WHERE id = $id", [id], |row| row.get(0)).optional()?;
         Ok(json.map(|json| serde_json::from_str(&json)).transpose()?)

@@ -147,3 +147,32 @@ fn naming_a_player_rewrites_only_the_records_of_its_time() {
         assert_eq!(text.contains("Niner") && text.contains(&character.to_string()) && !text.contains(member), renamed, "{id}: {text}");
     }
 }
+
+#[test]
+fn deleting_a_run_removes_it_and_its_floor_encounters_but_not_the_record_or_other_runs() {
+    let directory = TempDir::new("delete-run");
+    let store = EncounterStore::open(directory.path(), false).unwrap();
+    store.save(&snapshot("session", "2026-11-01T10:00:00+00:00", 500.0), false).unwrap();
+    store.save(&snapshot("floor-1", "2026-11-01T10:01:00+00:00", 100.0), false).unwrap();
+    store.save(&snapshot("floor-2", "2026-11-01T10:05:00+00:00", 150.0), false).unwrap();
+    store.save(&snapshot("other-floor", "2026-11-01T11:00:00+00:00", 90.0), false).unwrap();
+    let run = |id: &str, start: &str, floors: &[&str]| {
+        let mut run = json!({
+            "id": id, "startedAt": start, "name": "Run", "entranceMapId": "", "entranceMapName": "", "mode": "live", "status": "completed",
+            "floors": floors.iter().map(|floor| json!({ "id": floor, "number": 1, "mapId": "", "mapName": "", "encounters": [snapshot(floor, start, 100.0)], "totals": snapshot(floor, start, 100.0) })).collect::<Vec<_>>(),
+            "totals": snapshot(id, start, 250.0),
+        });
+        run["totals"]["id"] = json!(id);
+        run
+    };
+    store.save_dungeon(&run("run-a", "2026-11-01T10:01:00+00:00", &["floor-1", "floor-2"]), false).unwrap();
+    store.save_dungeon(&run("run-b", "2026-11-01T11:00:00+00:00", &["other-floor"]), false).unwrap();
+
+    assert!(store.delete_dungeon("run-a").unwrap());
+    let runs: Vec<String> = store.list_dungeons().unwrap().into_iter().map(|run| run.id).collect();
+    assert_eq!(runs, ["run-b"]);
+    let mut encounters: Vec<String> = store.list().unwrap().into_iter().map(|encounter| encounter.id).collect();
+    encounters.sort();
+    assert_eq!(encounters, ["other-floor", "session"]);
+    assert!(!store.delete_dungeon("run-a").unwrap(), "already gone");
+}

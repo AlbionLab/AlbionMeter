@@ -569,7 +569,15 @@ export component Spinner {
         stroke: Theme.accent;
         stroke-width: 2px;
         fill: transparent;
-        transform-rotation: mod(animation-tick(), 800ms) / 800ms * 360deg;
+        transform-rotation: steps * 30deg;
+    }
+    // Twelve steps a second for half a minute, then still: animation-tick() redrew the window at the display rate for
+    // as long as the spinner was shown, which a reconnection that never ends kept up for good.
+    private property <int> steps;
+    Timer {
+        interval: 83ms;
+        running: steps < 360;
+        triggered => { steps += 1; }
     }
 }
 

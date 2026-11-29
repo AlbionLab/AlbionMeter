@@ -314,6 +314,8 @@ component RunSidebar inherits Panel {
             rows := VerticalLayout {
                 width: list.visible-width;
                 padding: 8px;
+                // A gutter for the scroll bar, which the style draws over the content: it no longer covers the cards.
+                padding-right: 18px;
                 spacing: 6px;
                 alignment: start;
                 for run in JournalState.runs: RunEntry { run: run; }
@@ -1129,6 +1131,8 @@ component DetailPane inherits Rectangle {
         column := VerticalLayout {
             width: detail.visible-width;
             padding-bottom: 24px;
+            // The same gutter as the runs list, so this pane's scroll bar sits beside its panels instead of on them.
+            padding-right: 14px;
             alignment: start;
             if !JournalState.has-run: Panel {
                 min-height: 220px;

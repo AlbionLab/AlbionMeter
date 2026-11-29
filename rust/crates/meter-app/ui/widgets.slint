@@ -127,7 +127,9 @@ export component SegButton {
     accessible-checkable: true;
     accessible-checked: active;
     accessible-action-default => { clicked(); }
-    height: 26px;
+    // The full inner height of Segmented (32 px less its 2 px padding on each side): a shorter button sat at the top
+    // with twice the gap below it.
+    height: 28px;
     min-width: row.preferred-width;
     Rectangle {
         border-radius: 5px;

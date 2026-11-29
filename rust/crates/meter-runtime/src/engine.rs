@@ -20,9 +20,7 @@ use meter_core::maps::MapCatalog;
 use meter_core::observation::local::LocalCharacterSnapshot;
 use meter_core::cs::CsMap;
 use meter_core::{CaptureAnalysis, CombatEngine, RecordState};
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -36,12 +34,10 @@ const TICK: Duration = Duration::from_millis(250);
 const RECENT_MOBS_EVERY: Duration = Duration::from_secs(1);
 /// How often the full capture report (counters, roster, weapons, dungeons, identities) is rebuilt while packets arrive.
 const REPORT_EVERY: Duration = Duration::from_secs(1);
-/// How often a live record (and a live dungeon run whose shape did not change) is saved while it grows: every 30
-/// seconds, or less often once it is long, so that writing it again costs the same share of the time (its last JSON at
-/// about 200 KB/s), two minutes at most. Its end, a stop and the shutdown save it at once whatever the interval.
-const RECORD_SAVE_SECONDS: f64 = 30.0;
-const SAVE_BYTES_PER_SECOND: f64 = 200_000.0;
-const MAX_RECORD_SAVE_SECONDS: f64 = 120.0;
+/// The live record and the live dungeon runs stay in memory and are written when they finish (a run completed, the
+/// record stopped or ended), on an export and on the shutdown. While one grows it is only written as a checkpoint
+/// against a crash, every five minutes: a long fight is then rewritten a few times an hour instead of every minute.
+const CHECKPOINT_SECONDS: f64 = 300.0;
 /// How often the live dungeon runs are looked at for something to save.
 const DUNGEON_CHECK_EVERY: Duration = Duration::from_secs(5);
 const IDENTITY_SAVE_EVERY: Duration = Duration::from_secs(15);
@@ -188,12 +184,24 @@ pub(crate) struct Engine {
     lab_sequence: i64,
 }
 
-/// A live dungeon run as it was last saved: everything of it that changes (so the same run is not written twice), its
-/// shape, whose change (the status, a floor, an encounter closing) is saved at once, and when.
+type RunSignature = (String, usize, i64, i64, [u64; 3]);
+
+/// A live dungeon run as it was last written (none yet: `signature` is `None`), so the same run is not written twice,
+/// and since when it has been kept in memory unwritten.
 struct SavedRun {
-    signature: (String, usize, i64, i64, [u64; 3]),
-    shape: (String, usize, u64),
+    signature: Option<RunSignature>,
     at: Instant,
+}
+
+/// Whether a live dungeon run is written now: when `force` (the record ending, a stop, an export, the shutdown), when it
+/// just completed, or as a checkpoint once it has gone `CHECKPOINT_SECONDS` unwritten; never when nothing of it changed
+/// since it was last written.
+fn run_save_due(saved: Option<&SavedRun>, signature: &RunSignature, completed: bool, force: bool, now: Instant) -> bool {
+    let Some(saved) = saved else { return force || completed };
+    if saved.signature.as_ref() == Some(signature) {
+        return false;
+    }
+    force || completed || now.duration_since(saved.at).as_secs_f64() >= CHECKPOINT_SECONDS
 }
 
 /// The light part of the C# status report.
@@ -956,15 +964,9 @@ impl Engine {
         runs
     }
 
-    /// The seconds between two saves of a live record, from the length it was last saved at.
-    fn save_interval(&self, id: &str) -> f64 {
-        (self.shared.saved_bytes(id) as f64 / SAVE_BYTES_PER_SECOND).clamp(RECORD_SAVE_SECONDS, MAX_RECORD_SAVE_SECONDS)
-    }
-
-    /// Saves the floor encounters that closed since the last look, and each live run when its shape changed (its
-    /// status, a floor or an encounter closing), when its totals moved and the save interval passed, or when `force`
-    /// (the record ending, a stop, the shutdown) and anything of it changed. The run is its whole JSON (floors,
-    /// encounters and totals, up to several MB), so its totals alone do not have it written every few seconds.
+    /// Writes each live run that is due (see `run_save_due`) together with its floor encounters that changed since they
+    /// were last written. A run is its whole JSON (floors, encounters and totals, up to several MB): kept in memory, it
+    /// costs nothing while it grows.
     fn save_live_dungeons(&mut self, force: bool) {
         if !force && self.last_dungeon_save.is_some_and(|looked| looked.elapsed() < DUNGEON_CHECK_EVERY) {
             return;
@@ -975,31 +977,24 @@ impl Engine {
             return;
         }
         self.saved_dungeon_report = self.report_serial;
+        let now = Instant::now();
         for run in self.live_dungeons().iter() {
-            let mut floors = DefaultHasher::new();
+            let totals = &run.totals;
+            let signature = (run.status.clone(), run.floors.len(), totals.sequence, totals.event_count, [totals.elapsed_seconds, totals.total_damage, totals.total_healing].map(f64::to_bits));
+            if !run_save_due(self.saved_runs.get(&run.id), &signature, run.status == "completed", force, now) {
+                // First seen: kept in memory from now, written once it completes or at the checkpoint.
+                self.saved_runs.entry(run.id.clone()).or_insert(SavedRun { signature: None, at: now });
+                continue;
+            }
             for encounter in run.floors.iter().flat_map(|floor| &floor.encounters) {
-                (&encounter.id, encounter.sequence, &encounter.status).hash(&mut floors);
                 if self.saved_dungeon_encounters.get(&encounter.id) == Some(&encounter.sequence) {
                     continue;
                 }
                 self.saved_dungeon_encounters.insert(encounter.id.clone(), encounter.sequence);
                 self.job(StoreJob::SaveEncounter(Box::new(encounter.clone()), false));
             }
-            let totals = &run.totals;
-            let signature = (run.status.clone(), run.floors.len(), totals.sequence, totals.event_count, [totals.elapsed_seconds, totals.total_damage, totals.total_healing].map(f64::to_bits));
-            let shape = (run.status.clone(), run.floors.len(), floors.finish());
-            let now = Instant::now();
-            let due = match self.saved_runs.get(&run.id) {
-                // A run that did not change since it was saved (an earlier, finished run of this capture) would be
-                // written again as it is.
-                Some(saved) if saved.signature == signature => false,
-                Some(saved) if !force && saved.shape == shape => now.duration_since(saved.at).as_secs_f64() >= self.save_interval(&run.id),
-                _ => true,
-            };
-            if due {
-                self.saved_runs.insert(run.id.clone(), SavedRun { signature, shape, at: now });
-                self.job(StoreJob::SaveDungeon(run.clone()));
-            }
+            self.saved_runs.insert(run.id.clone(), SavedRun { signature: Some(signature), at: now });
+            self.job(StoreJob::SaveDungeon(run.clone()));
         }
         self.publish_dungeons(true);
     }
@@ -1142,7 +1137,7 @@ impl Engine {
         let key = (delta.snapshot.id.clone(), delta.snapshot.started_at, source);
         let status = self.context.status;
         if self.shown.key.as_ref() != Some(&key) {
-            // A new record, or a Reset (same id, new start): everything again, and the 30-second saves start over.
+            // A new record, or a Reset (same id, new start): everything again, and the checkpoints start over.
             if self.last_record.as_ref() != Some(&(key.0.clone(), key.1)) {
                 self.last_record = Some((key.0.clone(), key.1));
                 self.last_saved = 0.0;
@@ -1210,7 +1205,8 @@ impl Engine {
         if let Some(oldest) = self.oldest_frame.take() {
             metrics.packet_to_publish.record((wall_us() - oldest).max(0) as u64);
         }
-        if elapsed - self.last_saved >= self.save_interval(&combat.id) {
+        // A crash checkpoint: the record is otherwise written when it stops or ends and on the shutdown (save_current).
+        if elapsed - self.last_saved >= CHECKPOINT_SECONDS {
             self.last_saved = elapsed;
             if let Some(record) = self.live_record() {
                 self.job(StoreJob::SaveEncounter(Box::new(record), false));
@@ -1299,5 +1295,40 @@ impl Engine {
             }
             None => self.job(StoreJob::Dungeon(id.to_owned())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CHECKPOINT_SECONDS, RunSignature, SavedRun, run_save_due};
+    use std::time::{Duration, Instant};
+
+    fn signature(status: &str, damage: f64) -> RunSignature {
+        (status.into(), 1, 1, 1, [0.0, damage, 0.0].map(f64::to_bits))
+    }
+
+    #[test]
+    fn a_live_run_stays_in_memory_until_it_completes_or_the_checkpoint() {
+        let start = Instant::now();
+        let kept = SavedRun { signature: None, at: start };
+        // First seen and still running: nothing written.
+        assert!(!run_save_due(None, &signature("running", 10.0), false, false, start));
+        // Growing for less than the checkpoint: still nothing.
+        let later = start + Duration::from_secs_f64(CHECKPOINT_SECONDS - 1.0);
+        assert!(!run_save_due(Some(&kept), &signature("running", 500.0), false, false, later));
+        // The checkpoint against a crash.
+        let checkpoint = start + Duration::from_secs_f64(CHECKPOINT_SECONDS);
+        assert!(run_save_due(Some(&kept), &signature("running", 900.0), false, false, checkpoint));
+    }
+
+    #[test]
+    fn a_run_is_written_when_it_completes_and_on_the_shutdown_but_never_twice_as_it_is() {
+        let now = Instant::now();
+        let kept = SavedRun { signature: None, at: now };
+        assert!(run_save_due(Some(&kept), &signature("completed", 10.0), true, false, now), "completed");
+        assert!(run_save_due(None, &signature("completed", 10.0), true, false, now), "completed when first seen");
+        assert!(run_save_due(Some(&kept), &signature("running", 10.0), false, true, now), "forced: stop, export, shutdown");
+        let written = SavedRun { signature: Some(signature("completed", 10.0)), at: now };
+        assert!(!run_save_due(Some(&written), &signature("completed", 10.0), true, true, now + Duration::from_secs(3600)));
     }
 }

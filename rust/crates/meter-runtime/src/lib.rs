@@ -25,7 +25,7 @@ use meter_core::dungeon::DungeonRunSnapshot;
 use meter_core::maps::MapCatalog;
 use meter_core::{CombatEngine, CombatSnapshot, CombatSourceCatalog};
 use services::{Services, StoreJob};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -51,9 +51,6 @@ pub(crate) struct Shared {
     pub lab_changed: tokio::sync::Notify,
     pub selected_device: Mutex<Option<String>>,
     pub metrics: metrics::Metrics,
-    /// The JSON length of the last save of each record (encounter or dungeon run), by id: the engine saves a long
-    /// live record less often.
-    pub saved_bytes: Mutex<HashMap<String, usize>>,
 }
 
 fn weapon_ids(maps: &MapCatalog) -> HashSet<String> {
@@ -74,22 +71,7 @@ impl Shared {
             lab_changed: tokio::sync::Notify::new(),
             selected_device: Mutex::new(None),
             metrics: metrics::Metrics::default(),
-            saved_bytes: Mutex::new(HashMap::new()),
         }
-    }
-
-    /// Notes the length a record was last saved at.
-    pub fn note_saved(&self, id: &str, bytes: usize) {
-        let mut saved = self.saved_bytes.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if saved.len() >= 1024 && !saved.contains_key(id) {
-            saved.clear();
-        }
-        saved.insert(id.to_owned(), bytes);
-    }
-
-    /// The length a record was last saved at, or 0 before its first save.
-    pub fn saved_bytes(&self, id: &str) -> usize {
-        self.saved_bytes.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(id).copied().unwrap_or(0)
     }
 
     pub fn maps(&self) -> Arc<MapCatalog> {

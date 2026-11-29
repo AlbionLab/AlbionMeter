@@ -41,8 +41,16 @@ export struct Series {
 }
 
 export struct LegendRow {
+    id: string,
     name: string,
     color: color,
+    // Hidden from the chart (its chip stays, dimmed, to show it again).
+    hidden: bool,
+}
+
+// One row of the wrapping legend: Slint has no wrapping layout, so Rust splits the chips into rows that fit.
+export struct LegendLine {
+    chips: [LegendRow],
 }
 
 export struct InspectorItem {
@@ -171,6 +179,9 @@ export global JournalState {
     in property <float> scrubber-value;
     in property <bool> latest;
     in property <[LegendRow]> legend;
+    in property <[LegendLine]> legend-lines;
+    in property <string> legend-hint;
+    in property <bool> all-hidden;
     in property <bool> series-legend;
     // Inspector
     in property <string> interval;
@@ -209,6 +220,9 @@ export global JournalState {
     callback select-floor(int);
     callback metric-changed(string);
     callback grouping-changed(string);
+    // A legend chip clicked: its series is hidden from the chart, or shown again.
+    callback legend-toggled(string);
+    callback legend-resized(length);
     callback resolution-changed(string);
     callback range-changed(string);
     callback plot-resized(length, length);
@@ -432,7 +446,7 @@ component Timeline inherits Rectangle {
         x: 0;
         y: 12px;
         width: parent.width;
-        height: parent.height - 12px - (JournalState.can-inspect ? 22px : 0px) - (JournalState.series-legend ? legend.preferred-height : 0px) - (JournalState.scrubber ? 30px : 0px);
+        height: parent.height - 12px - (JournalState.can-inspect ? 22px : 0px) - (JournalState.scrubber ? 30px : 0px);
         changed width => { JournalState.plot-resized(self.width, self.height); }
         changed height => { JournalState.plot-resized(self.width, self.height); }
         init => { JournalState.plot-resized(self.width, self.height); }
@@ -533,6 +547,7 @@ component Timeline inherits Rectangle {
             Text { text: JournalState.empty-text; color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
         }
         if JournalState.no-players: Text { text: T.s("Select a player below the chart."); color: Theme.text-2; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+        if JournalState.all-hidden: Text { text: T.s("All series hidden"); color: Theme.text-2; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
         TouchArea {
             enabled: JournalState.can-inspect;
             mouse-cursor: JournalState.can-inspect ? crosshair : default;
@@ -548,19 +563,6 @@ component Timeline inherits Rectangle {
         text: T.s("Click or drag to inspect an interval · Arrow keys move the cursor");
         color: Theme.muted;
         font-size: 11px;
-    }
-    legend := HorizontalLayout {
-        x: 12px;
-        y: plot.y + plot.height + 22px;
-        width: parent.width - 24px;
-        visible: JournalState.series-legend;
-        spacing: 14px;
-        alignment: start;
-        for entry in JournalState.legend: HorizontalLayout {
-            spacing: 6px;
-            Rectangle { width: 12px; height: 4px; y: (parent.height - 4px) / 2; border-radius: 2px; background: entry.color; }
-            Text { text: entry.name; color: Theme.text-2; font-size: 12px; }
-        }
     }
     if JournalState.scrubber: HorizontalLayout {
         x: 0;
@@ -968,6 +970,31 @@ component Section inherits Panel {
     }
 }
 
+// A series in the chart's legend: a button that hides it from the chart or shows it again.
+component LegendChip inherits Rectangle {
+    in property <LegendRow> entry;
+    accessible-role: button;
+    accessible-label: entry.name;
+    accessible-checkable: true;
+    accessible-checked: !entry.hidden;
+    accessible-action-default => { JournalState.legend-toggled(entry.id); }
+    height: 26px;
+    min-width: chip.preferred-width;
+    max-width: 260px;
+    border-radius: 13px;
+    background: touch.has-hover ? Theme.hover : Theme.surface-2;
+    opacity: entry.hidden ? 0.45 : 1;
+    chip := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 7px;
+        Rectangle { width: 12px; height: 4px; y: (parent.height - 4px) / 2; border-radius: 2px; background: entry.hidden ? Theme.faint : entry.color; }
+        Text { text: entry.name; color: entry.hidden ? Theme.muted : Theme.text-2; font-size: 12px; vertical-alignment: center; overflow: elide; }
+    }
+    if entry.hidden: Rectangle { x: 28px; width: parent.width - 38px; height: 1px; background: Theme.muted; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { JournalState.legend-toggled(entry.id); } }
+}
+
 // HistoryTransfer.tsx: export every record, or import an exported file.
 component ChartSection inherits Panel {
     // Chart and inspector side by side when this panel (not the window: the runs sidebar takes its share) has the room.
@@ -1027,27 +1054,29 @@ component ChartSection inherits Panel {
             padding-bottom: 12px;
             Inspector { height: 420px; }
         }
-        if !JournalState.series-legend: Rectangle {
+        if JournalState.legend.length > 0: Rectangle {
             min-height: legend.preferred-height;
             Rectangle { y: 0; height: 1px; background: Theme.border; }
-            legend := HorizontalLayout {
+            legend := VerticalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
                 padding-top: 10px;
                 padding-bottom: 12px;
                 spacing: 8px;
-                alignment: start;
-                for entry in JournalState.legend: Rectangle {
-                    height: 26px;
-                    min-width: chip.preferred-width;
-                    border-radius: 13px;
-                    background: Theme.surface-2;
-                    chip := HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        spacing: 7px;
-                        Rectangle { width: 12px; height: 4px; y: (parent.height - 4px) / 2; border-radius: 2px; background: entry.color; }
-                        Text { text: entry.name; color: Theme.text-2; font-size: 12px; vertical-alignment: center; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Rectangle { horizontal-stretch: 1; }
+                    Text { text: JournalState.legend-hint; color: Theme.muted; font-size: 11.5px; vertical-alignment: center; horizontal-alignment: right; }
+                }
+                // Slint has no wrapping row: Rust splits the chips into lines that fit this width.
+                lines := VerticalLayout {
+                    spacing: 6px;
+                    changed width => { JournalState.legend-resized(self.width); }
+                    init => { JournalState.legend-resized(self.width); }
+                    for line in JournalState.legend-lines: HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        for entry in line.chips: LegendChip { entry: entry; }
                     }
                 }
             }

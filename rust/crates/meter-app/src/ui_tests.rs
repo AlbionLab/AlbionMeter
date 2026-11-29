@@ -477,3 +477,24 @@ fn a_saved_run_is_deleted_after_a_confirmation_and_escape_keeps_it() {
     assert_eq!(ui.commands(), [Command::DeleteDungeon("run-1".into())]);
     assert_eq!(meter.get_confirm(), "");
 }
+
+#[test]
+fn a_legend_chip_hides_its_series_and_shows_it_again() {
+    let ui = start("journal-chart", Language::En);
+    let journal = ui.app.global::<JournalState>();
+    let lines = journal.get_series().row_count();
+    assert!(lines > 1, "the fixture run draws several players");
+    let first = journal.get_legend().row_data(0).unwrap();
+    // What the chip's click sends.
+    journal.invoke_legend_toggled(first.id.clone());
+    assert_eq!(journal.get_series().row_count(), lines - 1, "a hidden player leaves the chart");
+    assert!(journal.get_legend().row_data(0).unwrap().hidden, "its chip stays, marked hidden");
+    journal.invoke_legend_toggled(first.id.clone());
+    assert_eq!(journal.get_series().row_count(), lines, "a second click shows it again");
+    for index in 0..journal.get_legend().row_count() {
+        journal.invoke_legend_toggled(journal.get_legend().row_data(index).unwrap().id);
+    }
+    assert!(journal.get_all_hidden(), "with every series hidden the chart says so");
+    journal.invoke_grouping_changed("item".into());
+    assert!(!journal.get_all_hidden(), "another grouping starts with everything shown");
+}

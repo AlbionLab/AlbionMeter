@@ -19,7 +19,7 @@ use crate::format::{compact, duration, precise};
 use crate::i18n::{Language, t, tf};
 use crate::merge::Record;
 use crate::ranking::Metric;
-use crate::{AppWindow, AxisLabel, Cell, FloorRow, FloorTab, InspectorItem, InspectorPlayer, JournalState, LegendRow, LoadoutRow, ProgressionRow, RunRow, Series};
+use crate::{AppWindow, AxisLabel, Cell, FloorRow, FloorTab, InspectorItem, InspectorPlayer, JournalState, LegendLine, LegendRow, LoadoutRow, ProgressionRow, RunRow, Series};
 
 /// How a run was recorded, for the line under its name: "live" alone read as if the run were still going on.
 fn mode_label(mode: &str) -> &str {
@@ -34,6 +34,28 @@ fn mode_label(mode: &str) -> &str {
 /// The catalog names an item whose tier was never seen with an English note; the note follows the language.
 fn item_name(name: &str, language: Language) -> String {
     name.replace(" · tier not observed", &format!(" · {}", t(language, "tier not observed")))
+}
+
+/// The legend's chips split into rows that fit `width`: each chip is estimated from its label (12 px text, about 6.6 px a
+/// character, plus the colour dash and padding) and capped at the chip's maximum width, where the label is elided.
+fn legend_lines(chips: &[LegendRow], width: f32) -> Vec<LegendLine> {
+    const SPACING: f32 = 8.0;
+    let mut lines: Vec<Vec<LegendRow>> = Vec::new();
+    let mut used = 0.0;
+    for chip in chips {
+        let size = (chip.name.chars().count() as f32 * 6.6 + 39.0).min(260.0);
+        match lines.last_mut() {
+            Some(line) if used + SPACING + size <= width => {
+                line.push(chip.clone());
+                used += SPACING + size;
+            }
+            _ => {
+                lines.push(vec![chip.clone()]);
+                used = size;
+            }
+        }
+    }
+    lines.into_iter().map(|chips| LegendLine { chips: ModelRc::new(VecModel::from(chips)) }).collect()
 }
 
 pub type ItemIds = Rc<dyn Fn(i32) -> Option<Arc<str>>>;
@@ -238,6 +260,10 @@ pub struct Journal {
     size: (f32, f32),
     offset: u32,
     pinned: Option<u32>,
+    /// The series (player or item ids) hidden from the chart by a click on their legend chip; cleared with the run or grouping.
+    hidden: HashSet<String>,
+    /// The legend's inner width, to split its chips into rows.
+    legend_width: f32,
     record_scope: bool,
     order: Order,
     inspector_metric: Metric,
@@ -260,6 +286,7 @@ pub struct Journal {
     grid: Rc<VecModel<f32>>,
     series: Rc<VecModel<Series>>,
     legend: Rc<VecModel<LegendRow>>,
+    legend_lines: Rc<VecModel<LegendLine>>,
     inspector: Rc<VecModel<InspectorPlayer>>,
     loadout: Rc<VecModel<LoadoutRow>>,
     floor_rows: Rc<VecModel<FloorRow>>,
@@ -284,6 +311,8 @@ impl Journal {
             size: (800.0, 210.0),
             offset: 0,
             pinned: None,
+            hidden: HashSet::new(),
+            legend_width: 800.0,
             record_scope: false,
             order: Order::Damage,
             inspector_metric: Metric::Damage,
@@ -307,6 +336,7 @@ impl Journal {
             grid: Rc::default(),
             series: Rc::default(),
             legend: Rc::default(),
+            legend_lines: Rc::default(),
             inspector: Rc::default(),
             loadout: Rc::default(),
             floor_rows: Rc::default(),
@@ -327,6 +357,7 @@ impl Journal {
             state.set_grid(model(&journal.grid));
             state.set_series(model(&journal.series));
             state.set_legend(model(&journal.legend));
+            state.set_legend_lines(model(&journal.legend_lines));
             state.set_inspector(model(&journal.inspector));
             state.set_loadout(model(&journal.loadout));
             state.set_floor_rows(model(&journal.floor_rows));
@@ -397,6 +428,7 @@ impl Journal {
             }
         });
         state.on_select_run(with(|journal, id| {
+            journal.hidden.clear();
             journal.selected = Some(id.as_str().into());
             journal.floor = 0;
             journal.offset = 0;
@@ -411,8 +443,26 @@ impl Journal {
         }));
         state.on_grouping_changed(with(|journal, grouping| {
             journal.by_item = grouping == "item";
+            journal.hidden.clear();
             journal.render_chart();
         }));
+        state.on_legend_toggled(with(|journal, id| {
+            let id = id.to_string();
+            if !journal.hidden.remove(&id) {
+                journal.hidden.insert(id);
+            }
+            journal.render_chart();
+        }));
+        let weak = Rc::downgrade(this);
+        state.on_legend_resized(move |width| {
+            if let Some(this) = weak.upgrade() {
+                let journal = &mut this.borrow_mut().journal;
+                if (width - journal.legend_width).abs() >= 1.0 {
+                    journal.legend_width = width;
+                    journal.render_chart();
+                }
+            }
+        });
         state.on_resolution_changed(with(|journal, value| {
             journal.resolution = value.parse().unwrap_or(1);
             journal.render_chart();
@@ -872,7 +922,9 @@ impl Journal {
                 }
             }
         }
-        for column in &columns {
+        // A hidden series leaves the lines and the scale: the others fill the height again.
+        let shown: Vec<bool> = keys.iter().map(|key| !self.hidden.contains(&key.0)).collect();
+        for (column, _) in columns.iter().zip(&shown).filter(|(_, shown)| **shown) {
             peak = column.iter().copied().fold(peak, f64::max);
         }
         let (width, height) = self.size;
@@ -894,7 +946,9 @@ impl Journal {
         let series: Vec<Series> = if can_inspect && !seconds.is_empty() {
             keys.iter()
                 .zip(&columns)
-                .map(|(key, values)| {
+                .zip(&shown)
+                .filter(|(_, shown)| **shown)
+                .map(|((key, values), _)| {
                     let mut line = String::new();
                     let mut visit = |index: usize, first: bool| {
                         let _ = write!(line, "{}{:.1} {:.1}", if first { "M" } else { "L" }, x(seconds[index] as f64), y(values[index]));
@@ -926,8 +980,15 @@ impl Journal {
             Vec::new()
         };
         sync(&self.series, series);
-        let legend: Vec<LegendRow> = keys.iter().map(|key| LegendRow { name: item_name(&key.1, language).into(), color: key.2 }).collect();
+        let legend: Vec<LegendRow> = keys
+            .iter()
+            .zip(&shown)
+            .map(|(key, shown)| LegendRow { id: key.0.as_str().into(), name: item_name(&key.1, language).into(), color: key.2, hidden: !shown })
+            .collect();
+        let lines = legend_lines(&legend, self.legend_width);
         sync(&self.legend, legend);
+        sync(&self.legend_lines, lines);
+        let all_hidden = can_inspect && shown.iter().all(|shown| !shown);
         let second = self.pinned.unwrap_or(plot.latest);
         let point = bucket(timeline, second, resolution);
         let limit = plot.max_second.saturating_sub(plot.window);
@@ -939,6 +1000,8 @@ impl Journal {
             state.set_has_data(has_data);
             state.set_no_players(has_data && keys.is_empty());
             state.set_series_legend(can_inspect && by_item);
+            state.set_all_hidden(all_hidden);
+            state.set_legend_hint(t(language, if by_item { "Click an item to show/hide" } else { "Click a player to show/hide" }).into());
             state.set_grouping_index(if by_item { 1 } else { 0 });
             state.set_resolution_index(RESOLUTIONS.iter().position(|value| *value == resolution).unwrap_or(0) as i32);
             state.set_range_index(RANGES.iter().position(|value| *value == self.range).unwrap_or(1) as i32);

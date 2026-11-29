@@ -9,9 +9,10 @@ use crate::capture::protocol18::{Element, Value, WireMessage};
 use crate::catalog::{CombatSourceCatalog, ItemAttribution};
 use crate::cs::{CsMap, CsSet, DateTimeOffset, Guid};
 use crate::engine::{CombatEngine, CombatEvent, CombatMetric, CombatSnapshot, EventId, MAXIMUM_SECONDS, PartyMember, PlayerStats};
-use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashSet, VecDeque};
+// FxHash: the keys come from the capture, so a fast non-random hash is enough.
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 /// `int?[]`, shared like the C# arrays so that reference comparisons keep their meaning.
@@ -685,8 +686,8 @@ impl CapturedCombatObservation {
     }
 
     /// The mob types (mobs.bin indices) whose damage taken is left out of the count from now on.
-    pub fn set_ignored_mobs(&mut self, mobs: HashSet<i32>) {
-        self.ignored_mobs = mobs;
+    pub fn set_ignored_mobs(&mut self, mobs: std::collections::HashSet<i32>) {
+        self.ignored_mobs = mobs.into_iter().collect();
     }
 
     /// The mob types hit most recently, newest first.
@@ -1407,7 +1408,7 @@ impl CapturedCombatObservation {
             return None;
         }
         let mut gear: Vec<Option<i32>> = vec![None; 10];
-        let mut conflicts = HashSet::new();
+        let mut conflicts = HashSet::default();
         for item in self.worn_items.iter() {
             let Some(kind) = self.item_types.get(item) else { continue };
             let slot = slot_index(sources.find_item(kind.0).map(|i| i.slot.as_str()));
@@ -1598,7 +1599,7 @@ impl CapturedCombatObservation {
             .collect();
         let mut credited = 0;
         // Removed together after the loop (crediting never queues a new entry): one pass instead of one per entry.
-        let mut settled = std::collections::HashSet::new();
+        let mut settled = HashSet::default();
         for (serial, actor, effect, key, visit) in judged {
             let latest = match self.characters.get(&actor.id.unwrap()) {
                 Some(known) if known.gear_seen >= actor.gear_seen => Entity {
@@ -1679,7 +1680,7 @@ impl CapturedCombatObservation {
     fn open_candidates(&self, effects: &[Pending]) -> Vec<Guid> {
         let present: HashSet<Option<Guid>> = self.entities.values().map(|e| e.id).collect();
         let mut members: Option<CsSet<Guid>> = None;
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut moments: Vec<i64> = Vec::new();
         for effect in effects {
             if seen.insert(effect.at) {

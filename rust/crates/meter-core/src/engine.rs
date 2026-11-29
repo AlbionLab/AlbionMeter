@@ -12,7 +12,9 @@
 use crate::cs::{CsMap, DateTimeOffset, Guid};
 use crate::dungeon::DungeonLocation;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+// FxHash: the engine's keys come from the capture, so a fast non-random hash is enough.
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub const MAXIMUM_SECONDS: f64 = 7200.0;
@@ -425,9 +427,9 @@ impl CombatEngine {
             timeline: BTreeMap::new(),
             weapons: CsMap::new(),
             items: CsMap::new(),
-            keys: HashMap::new(),
-            member_revisions: HashMap::new(),
-            contribution_revisions: HashMap::new(),
+            keys: HashMap::default(),
+            member_revisions: HashMap::default(),
+            contribution_revisions: HashMap::default(),
             removed: std::collections::VecDeque::new(),
             removed_horizon: -1,
             event_ids: EventSet::default(),

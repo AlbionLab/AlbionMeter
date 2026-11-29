@@ -5,8 +5,10 @@ name: Rust
 #     rust/Cargo.toml; pushing again without a new version replaces its files, as electron-builder's release does;
 #   - `rust-latest`: always the newest version's packages and `releases.<channel>.json`, the update feed (Velopack's
 #     latest.yml) the meter reads from a fixed address, however many Electron releases come after it.
-# Both are prereleases and never GitHub's "Latest": that stays the last Electron meter (v0.1.29), whose update is the
-# Rust meter itself, so a player still on any older Electron version updates to it and from there moves to Rust.
+# `rust-v<version>` is the repository's main release ("Latest"); `rust-latest` stays a prerelease, a feed only. The
+# Electron meters update from whatever "Latest" holds through electron-updater's latest.yml / latest-linux.yml, so each
+# Rust release also carries those of the last Electron meter (v0.1.29), pointing at its files by full address: an older
+# Electron meter still updates to v0.1.29, whose update is the Rust meter itself.
 # Only main builds: other branches are tried on the developer's machine and reach CI when they are merged.
 on:
   push:
@@ -301,10 +303,26 @@ jobs:
         run: |
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$TAG" packages/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Albion Meter $VERSION" --prerelease=false --latest
           else
-            gh release create "$TAG" packages/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Albion Meter $VERSION (Rust beta)" \
-              --generate-notes --prerelease --latest=false
+            gh release create "$TAG" packages/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Albion Meter $VERSION" \
+              --generate-notes --latest
           fi
+      # The Electron meters' update feed: v0.1.29's latest.yml and latest-linux.yml, their files by full address (they stay
+      # in the v0.1.29 release), so an Electron meter reading "Latest" is still offered v0.1.29 and moves on to Rust.
+      - name: Keep the Electron meters updating
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: rust-v${{ env.VERSION }}
+          BRIDGE: v0.1.29
+        run: |
+          mkdir -p bridge
+          gh release download "$BRIDGE" --repo "$GITHUB_REPOSITORY" --pattern 'latest.yml' --pattern 'latest-linux.yml' --dir bridge --clobber
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$BRIDGE"
+          sed -i -E "s#^( *- url: |path: )([^ /][^ ]*)\$#\1$base/\2#" bridge/latest.yml bridge/latest-linux.yml
+          cat bridge/latest.yml bridge/latest-linux.yml
+          grep -q "url: $base/" bridge/latest.yml && grep -q "url: $base/" bridge/latest-linux.yml
+          gh release upload "$TAG" bridge/latest.yml bridge/latest-linux.yml --repo "$GITHUB_REPOSITORY" --clobber
       # The feed the meter reads: this version's files are uploaded first and the older ones removed after, so a meter
       # checking meanwhile always finds a complete feed.
       - name: Update rust-latest
@@ -313,7 +331,7 @@ jobs:
           TAG: rust-latest
         run: |
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Albion Meter (Rust beta) — update feed" \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Albion Meter — update feed" \
               --notes "The newest Rust build of Albion Meter, read by the meter's updater. Every version also has its own rust-v<version> release." \
               --prerelease --latest=false
           fi
@@ -322,7 +340,7 @@ jobs:
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | while read -r name; do
             if ! grep -qxF "$name" <<< "$current"; then gh release delete-asset "$TAG" "$name" --repo "$GITHUB_REPOSITORY" --yes; fi
           done
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Albion Meter $VERSION (Rust beta) — update feed"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Albion Meter $VERSION — update feed"
       # albionlab.app's download page lists one row per file, added through its admin API, and offers each system's newest
       # version: a new version is added once, pointing at this release's files; the same version pushed again is left alone.
       - name: Offer rust-v${{ env.VERSION }} on albionlab.app

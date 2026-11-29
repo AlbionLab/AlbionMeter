@@ -134,11 +134,19 @@ impl StoreWorker {
                     location: snapshot.location.as_ref().and_then(|location| serde_json::to_value(location).ok()),
                 };
                 report("Failed to save the encounter", self.store.save_encounter(&snapshot, &summary, snapshot.event_count, allow_empty));
+                let (saved, bytes) = self.store.last_encounter_size();
+                if saved == snapshot.id {
+                    self.shared.note_saved(&saved, bytes);
+                }
                 release_freed_memory();
             }
             StoreJob::SaveDungeon(run) => {
                 let summary = crate::resolve::dungeon_summary(&run);
                 report("Failed to save the dungeon run", self.store.save_dungeon_run(&*run, &summary, run.totals.event_count, true));
+                let (saved, bytes) = self.store.last_dungeon_size();
+                if saved == run.id {
+                    self.shared.note_saved(&saved, bytes);
+                }
                 release_freed_memory();
             }
             StoreJob::Identities(identities) => {

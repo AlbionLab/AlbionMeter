@@ -20,7 +20,9 @@ use meter_core::maps::MapCatalog;
 use meter_core::observation::local::LocalCharacterSnapshot;
 use meter_core::cs::CsMap;
 use meter_core::{CaptureAnalysis, CombatEngine, RecordState};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -34,8 +36,14 @@ const TICK: Duration = Duration::from_millis(250);
 const RECENT_MOBS_EVERY: Duration = Duration::from_secs(1);
 /// How often the full capture report (counters, roster, weapons, dungeons, identities) is rebuilt while packets arrive.
 const REPORT_EVERY: Duration = Duration::from_secs(1);
+/// How often a live record (and a live dungeon run whose shape did not change) is saved while it grows: every 30
+/// seconds, or less often once it is long, so that writing it again costs the same share of the time (its last JSON at
+/// about 200 KB/s), two minutes at most. Its end, a stop and the shutdown save it at once whatever the interval.
 const RECORD_SAVE_SECONDS: f64 = 30.0;
-const DUNGEON_SAVE_EVERY: Duration = Duration::from_secs(5);
+const SAVE_BYTES_PER_SECOND: f64 = 200_000.0;
+const MAX_RECORD_SAVE_SECONDS: f64 = 120.0;
+/// How often the live dungeon runs are looked at for something to save.
+const DUNGEON_CHECK_EVERY: Duration = Duration::from_secs(5);
 const IDENTITY_SAVE_EVERY: Duration = Duration::from_secs(15);
 const PLAYERS_SAVE_EVERY: Duration = Duration::from_secs(10);
 const DUNGEONS_PUBLISH_EVERY: Duration = Duration::from_secs(2);
@@ -150,7 +158,7 @@ pub(crate) struct Engine {
     last_dungeon_save: Option<Instant>,
     saved_dungeon_report: u64,
     saved_dungeon_encounters: HashMap<String, i64>,
-    saved_runs: HashMap<String, (String, usize, i64, i64, [u64; 3])>,
+    saved_runs: HashMap<String, SavedRun>,
     last_identity_save: Option<Instant>,
     // What the status line and the saves read from the current analysis, as the C# status report carried it; read
     // through the analysis' accessors so it costs the same whatever the length of the record.
@@ -178,6 +186,14 @@ pub(crate) struct Engine {
     resolved_runs: HashMap<String, (Arc<DungeonRunSnapshot>, bool, Arc<DungeonRunSnapshot>)>,
     last_dungeons: Option<Instant>,
     lab_sequence: i64,
+}
+
+/// A live dungeon run as it was last saved: everything of it that changes (so the same run is not written twice), its
+/// shape, whose change (the status, a floor, an encounter closing) is saved at once, and when.
+struct SavedRun {
+    signature: (String, usize, i64, i64, [u64; 3]),
+    shape: (String, usize, u64),
+    at: Instant,
 }
 
 /// The light part of the C# status report.
@@ -940,30 +956,48 @@ impl Engine {
         runs
     }
 
+    /// The seconds between two saves of a live record, from the length it was last saved at.
+    fn save_interval(&self, id: &str) -> f64 {
+        (self.shared.saved_bytes(id) as f64 / SAVE_BYTES_PER_SECOND).clamp(RECORD_SAVE_SECONDS, MAX_RECORD_SAVE_SECONDS)
+    }
+
+    /// Saves the floor encounters that closed since the last look, and each live run when its shape changed (its
+    /// status, a floor or an encounter closing), when its totals moved and the save interval passed, or when `force`
+    /// (the record ending, a stop, the shutdown) and anything of it changed. The run is its whole JSON (floors,
+    /// encounters and totals, up to several MB), so its totals alone do not have it written every few seconds.
     fn save_live_dungeons(&mut self, force: bool) {
-        if !force && self.last_dungeon_save.is_some_and(|saved| saved.elapsed() < DUNGEON_SAVE_EVERY) {
+        if !force && self.last_dungeon_save.is_some_and(|looked| looked.elapsed() < DUNGEON_CHECK_EVERY) {
             return;
         }
         self.last_dungeon_save = Some(Instant::now());
-        // Nothing changed since the last save: the same rows would be written again.
+        // Nothing changed since the last look: the same rows would be written again.
         if !force && self.saved_dungeon_report == self.report_serial {
             return;
         }
         self.saved_dungeon_report = self.report_serial;
         for run in self.live_dungeons().iter() {
+            let mut floors = DefaultHasher::new();
             for encounter in run.floors.iter().flat_map(|floor| &floor.encounters) {
+                (&encounter.id, encounter.sequence, &encounter.status).hash(&mut floors);
                 if self.saved_dungeon_encounters.get(&encounter.id) == Some(&encounter.sequence) {
                     continue;
                 }
                 self.saved_dungeon_encounters.insert(encounter.id.clone(), encounter.sequence);
                 self.job(StoreJob::SaveEncounter(Box::new(encounter.clone()), false));
             }
-            // A run that did not change since it was saved (an earlier, finished run of this capture) would be
-            // written again as it is.
             let totals = &run.totals;
             let signature = (run.status.clone(), run.floors.len(), totals.sequence, totals.event_count, [totals.elapsed_seconds, totals.total_damage, totals.total_healing].map(f64::to_bits));
-            if self.saved_runs.get(&run.id) != Some(&signature) {
-                self.saved_runs.insert(run.id.clone(), signature);
+            let shape = (run.status.clone(), run.floors.len(), floors.finish());
+            let now = Instant::now();
+            let due = match self.saved_runs.get(&run.id) {
+                // A run that did not change since it was saved (an earlier, finished run of this capture) would be
+                // written again as it is.
+                Some(saved) if saved.signature == signature => false,
+                Some(saved) if !force && saved.shape == shape => now.duration_since(saved.at).as_secs_f64() >= self.save_interval(&run.id),
+                _ => true,
+            };
+            if due {
+                self.saved_runs.insert(run.id.clone(), SavedRun { signature, shape, at: now });
                 self.job(StoreJob::SaveDungeon(run.clone()));
             }
         }
@@ -1176,7 +1210,7 @@ impl Engine {
         if let Some(oldest) = self.oldest_frame.take() {
             metrics.packet_to_publish.record((wall_us() - oldest).max(0) as u64);
         }
-        if elapsed - self.last_saved >= RECORD_SAVE_SECONDS {
+        if elapsed - self.last_saved >= self.save_interval(&combat.id) {
             self.last_saved = elapsed;
             if let Some(record) = self.live_record() {
                 self.job(StoreJob::SaveEncounter(Box::new(record), false));

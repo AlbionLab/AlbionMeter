@@ -145,11 +145,18 @@ fn remove_database(path: &Path) -> Result<()> {
 /// in them later. One connection, used from one thread at a time.
 pub struct EncounterStore {
     connection: Mutex<Connection>,
-    /// The id and JSON length of the last typed save: a live record is saved again and again, a little longer each
-    /// time, so its next text is allocated at about its size at once.
+    /// The id and JSON length of the last typed save of an encounter and of a dungeon run: a live record is saved
+    /// again and again, a little longer each time, so its next text is allocated at about its size at once.
     last_size: Mutex<(String, usize)>,
+    last_dungeon_size: Mutex<(String, usize)>,
     pub(crate) written: Mutex<Written>,
     database_path: PathBuf,
+}
+
+/// The buffer for the next save of `id`: a little more than its last text when it is the record last saved.
+fn capacity(last: &Mutex<(String, usize)>, id: &str) -> usize {
+    let last = last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if last.0 == id { last.1 + last.1 / 16 + 4096 } else { 128 }
 }
 
 impl Drop for EncounterStore {
@@ -176,7 +183,7 @@ impl EncounterStore {
             }
             other => other?,
         };
-        Ok(Self { connection: Mutex::new(connection), last_size: Mutex::default(), written: Mutex::default(), database_path })
+        Ok(Self { connection: Mutex::new(connection), last_size: Mutex::default(), last_dungeon_size: Mutex::default(), written: Mutex::default(), database_path })
     }
 
     /// Writes the `-wal` file back into `encounters.db` and empties it, so the file alone is a complete copy of the
@@ -217,13 +224,19 @@ impl EncounterStore {
         if event_count == 0 && !allow_empty {
             return Ok(());
         }
-        let capacity = {
-            let last = self.last_size.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            if last.0 == summary.id { last.1 + last.1 / 16 + 4096 } else { 128 }
-        };
-        let text = json::to_string_with_capacity(snapshot, capacity)?;
+        let text = json::to_string_with_capacity(snapshot, capacity(&self.last_size, &summary.id))?;
         *self.last_size.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = (summary.id.clone(), text.len());
         self.write_encounter(summary, &text)
+    }
+
+    /// The id and JSON length of the last encounter saved typed, for pacing the saves of a live record by its size.
+    pub fn last_encounter_size(&self) -> (String, usize) {
+        self.last_size.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
+    /// The id and JSON length of the last dungeon run saved typed.
+    pub fn last_dungeon_size(&self) -> (String, usize) {
+        self.last_dungeon_size.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
 
     /// [`save_encounter`](Self::save_encounter) for a snapshot already written with [`json::to_string`].
@@ -279,7 +292,9 @@ impl EncounterStore {
         if event_count == 0 && !allow_empty {
             return Ok(());
         }
-        self.write_dungeon(summary, &json::to_string(run)?)
+        let text = json::to_string_with_capacity(run, capacity(&self.last_dungeon_size, &summary.id))?;
+        *self.last_dungeon_size.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = (summary.id.clone(), text.len());
+        self.write_dungeon(summary, &text)
     }
 
     /// [`save_dungeon_run`](Self::save_dungeon_run) for a run already written with [`json::to_string`].

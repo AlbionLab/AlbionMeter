@@ -1,7 +1,8 @@
 //! Which item produced an effect (`CombatSourceCatalog.cs`), from `assets/game-data/combat.json`.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::hash_map::Entry;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -72,15 +73,15 @@ struct Item {
 
 /// Spell and item names are interned, so effect lookups hash integers instead of strings.
 pub struct CombatSourceCatalog {
-    items: HashMap<i32, Item>,
+    items: FxHashMap<i32, Item>,
     order: Vec<i32>,
-    spells: HashMap<i32, Name>,
-    item_ids: HashSet<String>,
-    descendants: HashMap<Name, HashSet<Name>>,
-    family_by_effect: Mutex<HashMap<i32, Option<ItemAttribution>>>,
-    producers: Mutex<HashMap<Name, Arc<HashMap<i32, bool>>>>,
-    representatives: HashMap<String, i32>,
-    ids_by_name: Mutex<Option<HashMap<String, String>>>,
+    spells: FxHashMap<i32, Name>,
+    item_ids: FxHashSet<String>,
+    descendants: FxHashMap<Name, FxHashSet<Name>>,
+    family_by_effect: Mutex<FxHashMap<i32, Option<ItemAttribution>>>,
+    producers: Mutex<FxHashMap<Name, Arc<FxHashMap<i32, bool>>>>,
+    representatives: FxHashMap<String, i32>,
+    ids_by_name: Mutex<Option<FxHashMap<String, String>>>,
 }
 
 const TIER_WORDS: [&str; 8] = ["Beginner's ", "Novice's ", "Journeyman's ", "Adept's ", "Expert's ", "Master's ", "Grandmaster's ", "Elder's "];
@@ -113,25 +114,25 @@ fn positive(value: Option<i32>) -> Option<i32> {
 
 impl CombatSourceCatalog {
     pub fn new(data: CombatSourceData) -> Self {
-        let mut names: HashMap<String, Name> = HashMap::new();
+        let mut names: FxHashMap<String, Name> = FxHashMap::default();
         let mut intern = |name: &str| -> Name {
             let next = names.len() as Name;
             *names.entry(name.to_owned()).or_insert(next)
         };
-        let mut by_name: HashMap<Name, Vec<Name>> = HashMap::new();
+        let mut by_name: FxHashMap<Name, Vec<Name>> = FxHashMap::default();
         let mut first_order = Vec::new();
-        let mut spells = HashMap::new();
+        let mut spells = FxHashMap::default();
         for spell in &data.spells {
             let id = intern(&spell.id);
             spells.insert(spell.index, id);
-            if let std::collections::hash_map::Entry::Vacant(entry) = by_name.entry(id) {
+            if let Entry::Vacant(entry) = by_name.entry(id) {
                 entry.insert(spell.effects.iter().map(|effect| intern(effect)).collect());
                 first_order.push(id);
             }
         }
-        let mut descendants = HashMap::new();
+        let mut descendants = FxHashMap::default();
         for &spell in &first_order {
-            let mut seen = HashSet::new();
+            let mut seen = FxHashSet::default();
             let mut pending = vec![spell];
             while let Some(id) = pending.pop() {
                 if seen.len() >= 512 {
@@ -145,9 +146,9 @@ impl CombatSourceCatalog {
             }
             descendants.insert(spell, seen);
         }
-        let mut items = HashMap::new();
+        let mut items = FxHashMap::default();
         let mut order = Vec::new();
-        let mut representatives: HashMap<String, i32> = HashMap::new();
+        let mut representatives: FxHashMap<String, i32> = FxHashMap::default();
         let item_ids = data.items.iter().map(|item| item.id.clone()).collect();
         for mut definition in data.items {
             let family = family_of(&definition.id);
@@ -168,8 +169,8 @@ impl CombatSourceCatalog {
             order,
             spells,
             descendants,
-            family_by_effect: Mutex::new(HashMap::new()),
-            producers: Mutex::new(HashMap::new()),
+            family_by_effect: Mutex::new(FxHashMap::default()),
+            producers: Mutex::new(FxHashMap::default()),
             representatives,
             ids_by_name: Mutex::new(None),
         }
@@ -275,11 +276,11 @@ impl CombatSourceCatalog {
 
     /// The items whose worn skills (`Spells ?? PassiveSpells`) produce an effect, each with whether only its
     /// passives do. Built once per effect, so resolving a hit is a lookup per worn item instead of a scan of its skills.
-    fn producers(&self, effect: Name) -> Arc<HashMap<i32, bool>> {
+    fn producers(&self, effect: Name) -> Arc<FxHashMap<i32, bool>> {
         if let Some(known) = self.producers.lock().unwrap().get(&effect) {
             return known.clone();
         }
-        let mut producers = HashMap::new();
+        let mut producers = FxHashMap::default();
         for (index, item) in &self.items {
             let mut producing = Self::worn_skills(item).iter().filter(|&&skill| self.produces_name(skill, effect)).peekable();
             if producing.peek().is_some() {
@@ -312,7 +313,7 @@ impl CombatSourceCatalog {
     pub fn item_id_by_name(&self, name: &str) -> Option<String> {
         let mut cache = self.ids_by_name.lock().unwrap();
         let map = cache.get_or_insert_with(|| {
-            let mut map = HashMap::new();
+            let mut map = FxHashMap::default();
             for index in &self.order {
                 let item = &self.items[index].definition;
                 map.entry(format!("{} · T{}.{}", item.name, tier_text(item.tier), item.enchantment)).or_insert_with(|| item.id.clone());

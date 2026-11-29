@@ -21,6 +21,21 @@ use crate::merge::Record;
 use crate::ranking::Metric;
 use crate::{AppWindow, AxisLabel, Cell, FloorRow, FloorTab, InspectorItem, InspectorPlayer, JournalState, LegendRow, LoadoutRow, ProgressionRow, RunRow, Series};
 
+/// How a run was recorded, for the line under its name: "live" alone read as if the run were still going on.
+fn mode_label(mode: &str) -> &str {
+    match mode {
+        "live" => "recorded live",
+        "replay" => "from a replay",
+        "history" | "imported" => "imported",
+        other => other,
+    }
+}
+
+/// The catalog names an item whose tier was never seen with an English note; the note follows the language.
+fn item_name(name: &str, language: Language) -> String {
+    name.replace(" · tier not observed", &format!(" · {}", t(language, "tier not observed")))
+}
+
 pub type ItemIds = Rc<dyn Fn(i32) -> Option<Arc<str>>>;
 
 const PALETTE: [&str; 8] = ["#9ebbf3", "#eab978", "#eb95b7", "#67cbd7", "#b69aff", "#6dd1ad", "#f28b82", "#c5d87a"];
@@ -708,7 +723,7 @@ impl Journal {
             state.set_run_name(t(language, &run.summary.name).into());
             state.set_run_title(run.summary.entrance_map_name.as_ref().into());
             state.set_run_status(run.summary.status.as_ref().into());
-            state.set_run_meta(tf(language, "Started {when} · {floors} · {mode}", &[("when", &when(language, &run.summary.started_at)), ("floors", &plural(language, run.floors.len(), "floor", "floors")), ("mode", t(language, &run.summary.mode))]).into());
+            state.set_run_meta(tf(language, "Started {when} · {floors} · {mode}", &[("when", &when(language, &run.summary.started_at)), ("floors", &plural(language, run.floors.len(), "floor", "floors")), ("mode", t(language, mode_label(&run.summary.mode)))]).into());
             state.set_has_totals(totals.is_some());
             state.set_copy_available(totals.as_ref().is_some_and(|totals| !crate::ranking::contributions(totals, metric).is_empty()));
             if let Some(totals) = &totals {
@@ -980,7 +995,7 @@ impl Journal {
                         .collect::<Vec<_>>()
                         .join(" · ");
                     InspectorItem {
-                        name: item.first.item.as_ref().into(),
+                        name: item_name(&item.first.item, language).into(),
                         sources: sources.into(),
                         value: precise(language, *item_value).into(),
                         icon: self.item_icon(item).0,
@@ -1076,7 +1091,7 @@ impl Journal {
                         id: item.id.as_str().into(),
                         kind: "item".into(),
                         open: false,
-                        name: item.first.item.as_ref().into(),
+                        name: item_name(&item.first.item, language).into(),
                         sub: sources(item, metric, language).into(),
                         color: color(&member.color),
                         slot: t(language, &slot_name(&item.first.slot)).into(),
@@ -1167,7 +1182,7 @@ impl Journal {
                     id: item.id.as_str().into(),
                     kind: "item".into(),
                     open: false,
-                    name: item.first.item.as_ref().into(),
+                    name: item_name(&item.first.item, language).into(),
                     sub: t(language, &slot_name(&item.first.slot)).into(),
                     cells: self.progression_cells.model(format!("i|{}", item.id), cells),
                     icon: self.item_icon(&item).0,

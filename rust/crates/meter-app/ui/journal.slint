@@ -825,7 +825,7 @@ component LoadoutTable {
                         if row.sub != "": Text { text: row.sub; color: Theme.muted; font-size: 11px; overflow: elide; }
                     }
                 }
-                Text { width: 80px; text: row.slot; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                Text { width: 112px; text: row.slot; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
                 Td { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: row.damage; }
                 HorizontalLayout { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; padding-left: 14px; if row.damage-bar: ShareBar { min-width: 0px; value: row.damage-share; color: row.bar-color; y: (parent.height - self.height) / 2; } }
                 Td { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; text: row.dps; }
@@ -1063,7 +1063,8 @@ component ChartSection inherits Panel {
 // The chosen run, top to bottom: hero, the stat cards, the chart, then the tables.
 component RunDetail inherits VerticalLayout {
     callback open-chart(length);
-    private property <bool> two-rows: self.width < 1000px;
+    // Five cards need about 1180 px before their numbers start to be cut short.
+    private property <bool> two-rows: self.width < 1180px;
     spacing: 14px;
     alignment: start;
     hero := RunHero { open-details => { root.open-chart(stats.y + stats.height + 14px); } }

@@ -696,6 +696,13 @@ impl CapturedCombatObservation {
     }
 
     fn note_mob_hit(&mut self, mob_type: i32, damage: f64, timestamp: i64) {
+        // A fight keeps hitting the same mob: it is already first, so it is updated where it is.
+        if let Some(front) = self.recent_mobs.front_mut().filter(|m| m.mob_type == mob_type) {
+            front.damage += damage;
+            front.hits += 1;
+            front.last_hit = timestamp;
+            return;
+        }
         let mut mob = match self.recent_mobs.iter().position(|m| m.mob_type == mob_type) {
             Some(at) => self.recent_mobs.remove(at).unwrap(),
             None => RecentMob { mob_type, damage: 0.0, hits: 0, last_hit: timestamp },

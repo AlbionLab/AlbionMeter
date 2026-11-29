@@ -101,6 +101,46 @@ impl DungeonSummary {
     }
 }
 
+/// Opens `encounters.db`, checks it and runs the same schema steps as the C# constructor.
+///
+/// WAL journaling with `synchronous=NORMAL`: a save appends to the `-wal` file instead of waiting for the disk to flush
+/// the whole database on every commit, which on a hard disk blocked the engine thread for tens of milliseconds per save.
+/// A power cut can lose the last saves but never corrupts the file. WAL is a mode of the file, read by any SQLite.
+fn open_database(path: &Path, debug: bool) -> Result<Connection> {
+    let connection = Connection::open(path)?;
+    connection.busy_timeout(Duration::from_secs(30))?;
+    let check: String = connection.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+    if check != "ok" {
+        return Err(StoreError::Sqlite(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT), Some(check))));
+    }
+    connection.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
+    connection.execute_batch("PRAGMA synchronous=NORMAL")?;
+    connection.execute("CREATE TABLE IF NOT EXISTS encounters (id TEXT PRIMARY KEY, started_at TEXT NOT NULL, summary TEXT NOT NULL, snapshot TEXT NOT NULL)", [])?;
+    connection.execute("CREATE TABLE IF NOT EXISTS dungeon_runs (id TEXT PRIMARY KEY, started_at TEXT NOT NULL, summary TEXT NOT NULL, snapshot TEXT NOT NULL)", [])?;
+    crate::identity::ensure_schema(&connection)?;
+    if !debug {
+        connection.execute_batch("DROP TABLE IF EXISTS packets; DELETE FROM identity_timeline")?;
+    }
+    Ok(connection)
+}
+
+/// Only damage to the file itself: SQLite's corrupt / not-a-database codes. Locks, permissions or a full disk are not.
+fn is_corruption(error: &StoreError) -> bool {
+    matches!(error, StoreError::Sqlite(rusqlite::Error::SqliteFailure(failure, _))
+        if matches!(failure.code, rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase))
+}
+
+/// Deletes the database and the files SQLite keeps beside it; a missing one is fine.
+fn remove_database(path: &Path) -> Result<()> {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        match std::fs::remove_file(format!("{}{suffix}", path.display())) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// The SQLite history (`encounters.db`): saved encounters, dungeon runs and the identity evidence that names players
 /// in them later. One connection, used from one thread at a time.
 pub struct EncounterStore {
@@ -112,21 +152,38 @@ pub struct EncounterStore {
     database_path: PathBuf,
 }
 
+impl Drop for EncounterStore {
+    fn drop(&mut self) {
+        let _ = self.checkpoint();
+    }
+}
+
 impl EncounterStore {
     /// Opens (or creates) `encounters.db` in `directory`, running the same schema steps as the C# constructor. Without
     /// `debug` the debug-only packet and identity timeline data is dropped, as there.
+    ///
+    /// A damaged file (SQLite reports it corrupt or not a database, or `quick_check` finds a problem) is deleted with its
+    /// `-wal`, `-shm` and `-journal` files and created again, empty: the meter keeps working instead of failing at every
+    /// start. Any other error (no permission, locked, disk full) is returned and nothing is deleted.
     pub fn open(directory: &Path, debug: bool) -> Result<Self> {
         std::fs::create_dir_all(directory)?;
         let database_path = std::path::absolute(directory.join(paths::DATABASE_FILE))?;
-        let connection = Connection::open(&database_path)?;
-        connection.busy_timeout(Duration::from_secs(30))?;
-        connection.execute("CREATE TABLE IF NOT EXISTS encounters (id TEXT PRIMARY KEY, started_at TEXT NOT NULL, summary TEXT NOT NULL, snapshot TEXT NOT NULL)", [])?;
-        connection.execute("CREATE TABLE IF NOT EXISTS dungeon_runs (id TEXT PRIMARY KEY, started_at TEXT NOT NULL, summary TEXT NOT NULL, snapshot TEXT NOT NULL)", [])?;
-        crate::identity::ensure_schema(&connection)?;
-        if !debug {
-            connection.execute_batch("DROP TABLE IF EXISTS packets; DELETE FROM identity_timeline")?;
-        }
+        let connection = match open_database(&database_path, debug) {
+            Err(error) if is_corruption(&error) => {
+                eprintln!("encounters.db was damaged ({error}): it was deleted and created again");
+                remove_database(&database_path)?;
+                open_database(&database_path, debug)?
+            }
+            other => other?,
+        };
         Ok(Self { connection: Mutex::new(connection), last_size: Mutex::default(), written: Mutex::default(), database_path })
+    }
+
+    /// Writes the `-wal` file back into `encounters.db` and empties it, so the file alone is a complete copy of the
+    /// history (to copy or back it up). Also done when the store is dropped.
+    pub fn checkpoint(&self) -> Result<()> {
+        self.connection().query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
     }
 
     pub fn database_path(&self) -> &Path {
@@ -267,5 +324,24 @@ impl EncounterStore {
         let result = work(&transaction)?;
         transaction.commit()?;
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failure(code: std::ffi::c_int) -> StoreError {
+        StoreError::Sqlite(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None))
+    }
+
+    #[test]
+    fn only_damage_to_the_file_recreates_it() {
+        assert!(is_corruption(&failure(rusqlite::ffi::SQLITE_CORRUPT)));
+        assert!(is_corruption(&failure(rusqlite::ffi::SQLITE_NOTADB)));
+        for code in [rusqlite::ffi::SQLITE_BUSY, rusqlite::ffi::SQLITE_LOCKED, rusqlite::ffi::SQLITE_CANTOPEN, rusqlite::ffi::SQLITE_PERM, rusqlite::ffi::SQLITE_FULL, rusqlite::ffi::SQLITE_READONLY] {
+            assert!(!is_corruption(&failure(code)), "code {code}");
+        }
+        assert!(!is_corruption(&StoreError::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied))));
     }
 }

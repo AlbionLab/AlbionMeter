@@ -19,7 +19,8 @@ use crate::journal::Journal;
 use crate::merge::Record;
 use crate::ranking::{Metric, contributions, player_names, ranking_text};
 use crate::ranking_image;
-use crate::{AppWindow, JournalState, BarRow, CaptureState, CatalogRow, CatalogState, DiagRow, LabState, MeterState, MobRow, SelectOption, Shell, T};
+use crate::tray::{self, Tray};
+use crate::{AppWindow, OverlayWindow, JournalState, BarRow, CaptureState, CatalogRow, CatalogState, DiagRow, LabState, MeterState, MobRow, SelectOption, Shell, T};
 
 /// The second click of a double click on a record control is dropped (the browser's `event.detail > 1`).
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
@@ -41,10 +42,10 @@ impl ClickGuard {
 
 /// The compositor keeps the button release of an interactive move or resize, so Slint would go on treating the bar (or
 /// edge) as pressed and send every later press to it: the pointer is let go here.
-fn release_grab(app: &AppWindow) {
+fn release_grab<C: ComponentHandle + 'static>(component: &C) {
     // After the press is handled (Slint takes the grab when the handler returns), and outside the window so nothing
     // under the pointer takes the release for a click.
-    let weak = app.as_weak();
+    let weak = component.as_weak();
     slint::Timer::single_shot(Duration::ZERO, move || {
         if let Some(app) = weak.upgrade() {
             let position = slint::LogicalPosition::new(-1.0, -1.0);
@@ -212,6 +213,20 @@ pub struct Controller {
     update: UpdateState,
     /// Whether the language and the window placement are saved (not while taking screenshots).
     pub persist: bool,
+    /// Itself, for the callbacks of windows made later (the overlay).
+    this: std::rc::Weak<RefCell<Controller>>,
+    /// The floating overlay, made the first time it is shown; its rows (the first ten) are kept only while it shows.
+    overlay: Option<OverlayWindow>,
+    overlay_bars: Rc<VecModel<BarRow>>,
+    overlay_pinned: bool,
+    overlay_position: Cell<Option<(i32, i32)>>,
+    overlay_copied: slint::Timer,
+    /// The icon in the notification area; without one (no tray host), closing the window quits.
+    pub tray: Option<Tray>,
+    pub tray_available: bool,
+    /// Closing the window hides it to the tray, the meter going on in the background.
+    pub background: bool,
+    pub background_hint_shown: bool,
     /// Every window action asked for (drag, resize-…, minimize, …), for the UI tests.
     #[cfg(test)]
     pub window_actions: Vec<String>,
@@ -267,10 +282,21 @@ impl Controller {
             storage: String::new(),
             update: UpdateState::Idle,
             persist: true,
+            this: std::rc::Weak::new(),
+            overlay: None,
+            overlay_bars: Rc::new(VecModel::default()),
+            overlay_pinned: false,
+            overlay_position: Cell::new(None),
+            overlay_copied: slint::Timer::default(),
+            tray: None,
+            tray_available: false,
+            background: false,
+            background_hint_shown: false,
             #[cfg(test)]
             window_actions: Vec::new(),
             journal,
         }));
+        this.borrow_mut().this = Rc::downgrade(&this);
         Self::bind(&this, app);
         this.borrow().render_all();
         this
@@ -340,6 +366,8 @@ impl Controller {
             }
         })));
         shell.on_window_action(with(Box::new(|this, action| this.window_action(&action))));
+        shell.on_set_background(flag(Box::new(|this, background| this.set_background(background))));
+        shell.on_toggle_overlay(on(Box::new(|this| this.toggle_overlay())));
         shell.on_dismiss_error(on(Box::new(|this| {
             this.error = None;
             this.render_shell();
@@ -675,6 +703,7 @@ impl Controller {
             meter.set_copy_available(snapshot.is_some_and(|snapshot| !snapshot.members.is_empty() || !snapshot.former_members.is_empty()));
             app.global::<Shell>().set_record_status(self.status().as_str().into());
         });
+        self.render_overlay();
     }
 
     fn render_notice(&self) {
@@ -741,6 +770,14 @@ impl Controller {
             "reset" => self.run_record(Command::NewRecord),
             "end" => self.run_record(Command::StopRecord),
             "disconnect" => self.send(Command::LabDisconnect),
+            "background" => {
+                self.remember_background_hint();
+                self.hide_to_tray();
+            }
+            "quit" => {
+                self.remember_background_hint();
+                self.quit();
+            }
             "delete-run" => {
                 if let Some(id) = self.journal.forget_open_run() {
                     self.send(Command::DeleteDungeon(id));
@@ -1140,6 +1177,7 @@ impl Controller {
         }
         self.with_app(|app| app.global::<T>().set_pt(language == Language::Pt));
         self.render_all();
+        self.render_tray();
         self.journal.set_language(language);
     }
 
@@ -1158,11 +1196,7 @@ impl Controller {
             }
             "minimize" => window.set_minimized(true),
             "maximize" => window.set_maximized(!window.is_maximized()),
-            "close" => {
-                self.save_placement();
-                let _ = window.hide();
-                let _ = slint::quit_event_loop();
-            }
+            "close" => self.close_main(),
             // The compositor moves the window from the press on; a second press soon after (a double click, which the app
             // never sees as one) maximizes or restores instead.
             "drag" if !self.bar_clicks.first(Instant::now()) => window.set_maximized(!window.is_maximized()),
@@ -1215,6 +1249,250 @@ impl Controller {
         });
     }
 
+    /// The settings of the installed meter: background mode, the tray's hint, and the overlay as it was left.
+    pub fn restore_desktop(&mut self) {
+        self.background = desktop::background();
+        self.background_hint_shown = desktop::background_hint_shown();
+        let saved = desktop::overlay();
+        self.overlay_pinned = saved.pinned;
+        self.overlay_position.set(saved.position);
+        self.render_background();
+        if saved.visible {
+            self.show_overlay(true);
+        }
+    }
+
+    fn render_background(&self) {
+        self.with_app(|app| {
+            let shell = app.global::<Shell>();
+            shell.set_can_background(self.tray_available);
+            shell.set_background(self.background);
+            shell.set_overlay_visible(!self.overlay_hidden());
+        });
+    }
+
+    fn set_background(&mut self, background: bool) {
+        self.background = background;
+        if self.persist {
+            desktop::save_background(background);
+        }
+        self.render_background();
+    }
+
+    fn remember_background_hint(&mut self) {
+        self.background_hint_shown = true;
+        if self.persist {
+            desktop::save_background_hint_shown();
+        }
+    }
+
+    /// The window's close button (or the system's): hidden to the tray while the meter goes on in the background, the
+    /// first time after a note that says so; it quits when background mode is off or no tray icon exists.
+    pub fn close_main(&mut self) {
+        if !(self.background && self.tray_available) {
+            self.quit();
+        } else if !self.background_hint_shown {
+            self.with_app(|app| app.global::<MeterState>().set_confirm("background".into()));
+        } else {
+            self.hide_to_tray();
+        }
+    }
+
+    fn hide_to_tray(&mut self) {
+        #[cfg(test)]
+        self.window_actions.push("hide-to-tray".into());
+        self.save_placement();
+        self.with_app(|app| {
+            let _ = app.hide();
+        });
+    }
+
+    /// Quitting for real: what closing the last window did before background mode (the record is saved after the loop).
+    pub fn quit(&mut self) {
+        #[cfg(test)]
+        self.window_actions.push("quit".into());
+        self.save_placement();
+        if let Some(overlay) = &self.overlay {
+            self.save_overlay(overlay.window().is_visible());
+            let _ = overlay.hide();
+        }
+        self.with_app(|app| {
+            let _ = app.hide();
+        });
+        let _ = slint::quit_event_loop();
+    }
+
+    pub fn tray_action(&mut self, action: tray::Action) {
+        match action {
+            tray::Action::Open => self.focus_window(),
+            tray::Action::ToggleOverlay => self.toggle_overlay(),
+            tray::Action::Quit => self.quit(),
+        }
+    }
+
+    pub fn tray_labels(&self) -> tray::Labels {
+        tray::Labels {
+            open: self.t("Open the meter").into(),
+            overlay: self.t(if self.overlay_hidden() { "Show overlay" } else { "Hide overlay" }).into(),
+            quit: self.t("Quit").into(),
+        }
+    }
+
+    fn render_tray(&self) {
+        if let Some(tray) = &self.tray {
+            tray.set_labels(self.tray_labels());
+        }
+    }
+
+    fn overlay_hidden(&self) -> bool {
+        self.overlay.as_ref().is_none_or(|overlay| !overlay.window().is_visible())
+    }
+
+    fn toggle_overlay(&mut self) {
+        let show = self.overlay_hidden();
+        self.show_overlay(show);
+    }
+
+    /// Shows the overlay where it was left (made the first time), or hides it; hidden, nothing is drawn for it.
+    pub fn show_overlay(&mut self, visible: bool) {
+        if visible {
+            if self.overlay.is_none() {
+                match OverlayWindow::new() {
+                    Ok(overlay) => {
+                        self.bind_overlay(&overlay);
+                        self.overlay = Some(overlay);
+                    }
+                    Err(error) => {
+                        eprintln!("overlay: {error}");
+                        return;
+                    }
+                }
+            }
+            let Some(overlay) = &self.overlay else { return };
+            if let Some((x, y)) = self.overlay_position.get() {
+                overlay.window().set_position(slint::PhysicalPosition::new(x, y));
+            }
+            // Filled before it shows, so it opens at its full height.
+            self.fill_overlay(overlay);
+            let _ = overlay.show();
+            self.after_overlay_shown();
+        } else if let Some(overlay) = &self.overlay {
+            self.save_overlay(false);
+            let _ = overlay.hide();
+            self.overlay_bars.clear();
+        }
+        self.render_overlay();
+        self.render_background();
+        self.render_tray();
+        if visible {
+            self.save_overlay(true);
+        }
+    }
+
+    fn bind_overlay(&self, overlay: &OverlayWindow) {
+        let callback = |action: fn(&mut Controller)| {
+            let this = self.this.clone();
+            move || {
+                if let Some(this) = this.upgrade() {
+                    action(&mut this.borrow_mut());
+                }
+            }
+        };
+        overlay.on_drag(callback(Controller::overlay_drag));
+        overlay.on_toggle_pin(callback(|this| {
+            this.overlay_pinned = !this.overlay_pinned;
+            this.render_overlay();
+            this.save_overlay(true);
+        }));
+        overlay.on_copy(callback(Controller::overlay_copy));
+        overlay.on_close_overlay(callback(|this| this.show_overlay(false)));
+        overlay.set_bars(model(&self.overlay_bars));
+        overlay.set_font(desktop::fonts().0.into());
+        overlay.set_see_through(desktop::wayland());
+    }
+
+    /// Kept out of the task bar on Windows (the tray icon stands for the meter there).
+    fn after_overlay_shown(&self) {
+        #[cfg(windows)]
+        if let Some(overlay) = &self.overlay {
+            use slint::winit_030::WinitWindowAccessor;
+            use slint::winit_030::winit::platform::windows::WindowExtWindows;
+            overlay.window().with_winit_window(|winit| winit.set_skip_taskbar(true));
+        }
+    }
+
+    fn overlay_drag(&mut self) {
+        use slint::winit_030::WinitWindowAccessor;
+        let Some(overlay) = &self.overlay else { return };
+        #[cfg(test)]
+        self.window_actions.push("overlay-drag".into());
+        overlay.window().with_winit_window(|winit| winit.drag_window());
+        release_grab(overlay);
+    }
+
+    /// The ranking as text, as Copy → Ranking as text does; the button shows a check for a moment.
+    fn overlay_copy(&mut self) {
+        let Some(snapshot) = self.record.snapshot.clone() else { return };
+        if contributions(&snapshot, self.metric).is_empty() {
+            return;
+        }
+        self.clipboard(&ranking_text(&snapshot, self.metric));
+        let Some(overlay) = &self.overlay else { return };
+        overlay.set_copied(true);
+        let weak = overlay.as_weak();
+        self.overlay_copied.start(slint::TimerMode::SingleShot, Duration::from_millis(1500), move || {
+            if let Some(overlay) = weak.upgrade() {
+                overlay.set_copied(false);
+            }
+        });
+    }
+
+    /// Where the overlay is and whether it shows, for the next start. Wayland tells an app nothing of its windows'
+    /// positions, so none is kept there.
+    fn save_overlay(&self, visible: bool) {
+        if let Some(overlay) = &self.overlay
+            && overlay.window().is_visible()
+            && desktop::can_pin()
+        {
+            let position = overlay.window().position();
+            self.overlay_position.set(Some((position.x, position.y)));
+        }
+        if self.persist {
+            desktop::save_overlay(&desktop::Overlay { visible, position: self.overlay_position.get(), pinned: self.overlay_pinned });
+        }
+    }
+
+    /// The overlay's rows and texts, only while it shows.
+    fn render_overlay(&self) {
+        if let Some(overlay) = self.overlay.as_ref().filter(|overlay| overlay.window().is_visible()) {
+            self.fill_overlay(overlay);
+        }
+    }
+
+    fn fill_overlay(&self, overlay: &OverlayWindow) {
+        let language = self.language();
+        sync(&self.overlay_bars, self.bars.iter().take(10));
+        let (clock, note) = self.with_meter(|meter| (meter.get_clock(), meter.get_total_note()));
+        let metric = t(language, if self.metric == Metric::Healing { "Healing" } else { "Damage" });
+        overlay.set_heading(format!("{} · {}", metric.to_uppercase(), clock).into());
+        overlay.set_note(note);
+        overlay.set_empty(t(language, "No fight yet").into());
+        overlay.set_pinned(self.overlay_pinned);
+        overlay.set_can_copy(self.record.snapshot.as_ref().is_some_and(|snapshot| !contributions(snapshot, self.metric).is_empty()));
+        overlay.set_pin_label(t(language, if self.overlay_pinned { "Unlock position" } else { "Lock in place" }).into());
+        overlay.set_copy_label(t(language, "Copy ranking as text").into());
+        overlay.set_close_label(t(language, "Close overlay").into());
+    }
+
+    #[cfg(test)]
+    pub fn overlay(&self) -> Option<OverlayWindow> {
+        self.overlay.as_ref().map(ComponentHandle::clone_strong)
+    }
+
+    fn with_meter<R: Default>(&self, read: impl FnOnce(&MeterState) -> R) -> R {
+        self.app.upgrade().map(|app| read(&app.global::<MeterState>())).unwrap_or_default()
+    }
+
     pub fn commands(&self) -> &Sender<Command> {
         &self.commands
     }
@@ -1223,6 +1501,8 @@ impl Controller {
     pub fn focus_window(&self) {
         use slint::winit_030::WinitWindowAccessor;
         self.with_app(|app| {
+            // Hidden in the tray, it comes back first.
+            let _ = app.show();
             app.window().set_minimized(false);
             // Wayland gives focus only with an activation token, which a second start does not have: the window then asks
             // for attention instead (urgent in the task bar / compositor).

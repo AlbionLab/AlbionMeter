@@ -28,6 +28,7 @@ mod merge;
 mod ranking;
 mod ranking_image;
 mod screenshots;
+mod tray;
 mod updater;
 #[cfg(test)]
 mod ui_tests;
@@ -310,7 +311,27 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
-    if let Err(error) = app.run() {
+    // The icon in the notification area, then the settings that need it: closing the window hides it there (background
+    // mode), and the overlay comes back as it was left.
+    if real {
+        let tray = tray::start(controller.borrow().tray_labels());
+        let mut controller = controller.borrow_mut();
+        controller.tray_available = tray.is_some();
+        controller.tray = tray;
+        controller.restore_desktop();
+    }
+    // The system's close (Alt+F4, the task bar) goes the way of the close button: to the tray or out.
+    {
+        let weak = Rc::downgrade(&controller);
+        app.window().on_close_requested(move || {
+            if let Some(controller) = weak.upgrade() {
+                controller.borrow_mut().close_main();
+            }
+            slint::CloseRequestResponse::KeepWindowShown
+        });
+    }
+    // The loop runs until a real quit, not until the last window hides: hidden in the tray, the meter goes on.
+    if let Err(error) = app.show().and_then(|()| slint::run_event_loop_until_quit()) {
         fall_back(&renderer, &error);
     }
     controller.borrow().save_placement();

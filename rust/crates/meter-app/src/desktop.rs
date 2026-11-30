@@ -65,9 +65,64 @@ pub fn save_pinned(pinned: bool) {
     }
 }
 
+fn setting(key: &str) -> Option<serde_json::Value> {
+    config_dir().and_then(|dir| read_json(&dir.join("settings.json")).remove(key))
+}
+
+fn save_settings(changes: &[(&str, serde_json::Value)]) {
+    if let Some(dir) = config_dir() {
+        write_json(&dir.join("settings.json"), changes.iter().map(|(key, value)| (key.to_string(), value.clone())).collect());
+    }
+}
+
+/// Whether closing the window leaves the meter running in the tray (on unless turned off).
+pub fn background() -> bool {
+    setting("background").and_then(|value| value.as_bool()).unwrap_or(true)
+}
+
+pub fn save_background(background: bool) {
+    save_settings(&[("background", background.into())]);
+}
+
+/// Whether the note that explains the tray was shown, the first time the window hid there.
+pub fn background_hint_shown() -> bool {
+    setting("backgroundHintShown").and_then(|value| value.as_bool()).unwrap_or(false)
+}
+
+pub fn save_background_hint_shown() {
+    save_settings(&[("backgroundHintShown", true.into())]);
+}
+
+/// The floating overlay: whether it was open, where (physical pixels, unset until it was moved) and whether it is
+/// locked in place.
+pub struct Overlay {
+    pub visible: bool,
+    pub position: Option<(i32, i32)>,
+    pub pinned: bool,
+}
+
+pub fn overlay() -> Overlay {
+    let saved = setting("overlay").and_then(|value| value.as_object().cloned()).unwrap_or_default();
+    let flag = |key: &str| saved.get(key).and_then(|value| value.as_bool()).unwrap_or(false);
+    let number = |key: &str| saved.get(key).and_then(|value| value.as_i64()).map(|value| value as i32);
+    Overlay { visible: flag("visible"), position: number("x").zip(number("y")), pinned: flag("pinned") }
+}
+
+pub fn save_overlay(overlay: &Overlay) {
+    let mut value = serde_json::Map::from_iter([("visible".into(), overlay.visible.into()), ("pinned".into(), overlay.pinned.into())]);
+    if let Some((x, y)) = overlay.position {
+        value.extend([("x".into(), x.into()), ("y".into(), y.into())]);
+    }
+    save_settings(&[("overlay", value.into())]);
+}
+
 /// Wayland gives an app no way to keep its window above others (the compositor decides), so the option is not offered.
 pub fn can_pin() -> bool {
-    !(cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty()))
+    !wayland()
+}
+
+pub fn wayland() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty())
 }
 
 /// The mobs (unique names) whose damage taken is not counted, as saved in settings.json.

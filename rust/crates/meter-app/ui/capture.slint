@@ -1,8 +1,8 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { T } from "i18n.slint";
-import { CaptureState, DiagRow } from "state.slint";
-import { Button, Select, Panel, PanelHeading, StatCard, StatusPill, Eyebrow, Banner, SideRow, SideNote } from "widgets.slint";
+import { Shell, CaptureState, DiagRow } from "state.slint";
+import { Button, Check, Select, Panel, PanelHeading, StatCard, StatusPill, Eyebrow, Banner, SideRow, SideNote } from "widgets.slint";
 
 component DiagGrid {
     in property <[DiagRow]> rows;
@@ -46,7 +46,16 @@ component SessionSide inherits Panel {
             padding-right: 16px;
             padding-top: 6px;
             padding-bottom: 6px;
-            SideRow { first: true; label: T.s("Packet persistence"); value: T.s(CaptureState.debug-enabled ? "Debug · packets table (bounded)" : "Off · combat data only"); }
+            if Shell.can-background: VerticalLayout {
+                padding-top: 9px;
+                padding-bottom: 9px;
+                Check {
+                    text: T.s("Keep running in the background when closed");
+                    checked: Shell.background;
+                    toggled(value) => { Shell.set-background(value); }
+                }
+            }
+            SideRow { first: !Shell.can-background; label: T.s("Packet persistence"); value: T.s(CaptureState.debug-enabled ? "Debug · packets table (bounded)" : "Off · combat data only"); }
         }
         VerticalLayout {
             padding-left: 16px;

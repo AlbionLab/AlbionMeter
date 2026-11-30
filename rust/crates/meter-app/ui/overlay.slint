@@ -1,0 +1,131 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { BarRow } from "state.slint";
+
+// One of the overlay's header buttons: a 22 px icon, highlighted while `active`.
+component OverlayButton {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+    out property <color> ink: active ? Theme.accent : touch.has-hover ? Theme.text : Theme.muted;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { clicked(); }
+    width: 22px;
+    height: 22px;
+    Rectangle {
+        border-radius: 5px;
+        background: touch.has-hover ? #ffffff14 : active ? Theme.accent.with-alpha(0.14) : transparent;
+    }
+    @children
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A player of the ranking in one 22 px line: rank, name, total, rate, and a thin bar of their share of the top one.
+component OverlayRow {
+    in property <BarRow> bar;
+    height: 22px;
+    opacity: bar.fraction > 0 ? 1 : 0.55;
+    Rectangle {
+        x: 0;
+        width: parent.width * bar.fraction;
+        border-radius: 3px;
+        background: bar.color.with-alpha(0.16);
+    }
+    Rectangle {
+        x: 0;
+        y: parent.height - 2px;
+        width: parent.width * bar.fraction;
+        height: 2px;
+        border-radius: 1px;
+        background: bar.color;
+    }
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 6px;
+        Text { width: 14px; text: bar.rank; color: Theme.muted; font-family: Theme.mono; font-size: 10.5px; horizontal-alignment: right; vertical-alignment: center; }
+        Text { text: bar.name; color: Theme.text; font-size: 12px; font-weight: 600; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+        Text { width: 58px; text: bar.value; color: Theme.text; font-family: Theme.mono; font-size: 11.5px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
+        Text { width: 76px; text: bar.rate; color: Theme.text-2; font-family: Theme.mono; font-size: 10.5px; horizontal-alignment: right; vertical-alignment: center; }
+    }
+}
+
+// The floating overlay: the current meter's first players in a small see-through window kept above the others (the
+// game). Pressing anywhere outside its buttons moves it unless it is pinned in place. Texts come translated from Rust
+// (this window has its own globals).
+export component OverlayWindow inherits Window {
+    in property <[BarRow]> bars;
+    in property <string> heading;
+    in property <string> note;
+    in property <string> empty;
+    in property <bool> pinned;
+    in property <bool> copied;
+    in property <bool> can-copy;
+    in property <string> pin-label;
+    in property <string> copy-label;
+    in property <string> close-label;
+    in property <string> font;
+    // The software renderer draws see-through pixels only on Wayland; elsewhere (Windows, X11) they would be black, so
+    // the overlay is drawn opaque with square corners there.
+    in property <bool> see-through: true;
+    callback drag();
+    callback toggle-pin();
+    callback copy();
+    callback close-overlay();
+    title: "Albion Meter";
+    icon: @image-url("../assets/icon.png");
+    no-frame: true;
+    always-on-top: true;
+    background: see-through ? transparent : #0b0d13;
+    default-font-family: font;
+    default-font-size: 12px;
+    width: 300px;
+    height: box.preferred-height;
+    Rectangle {
+        border-radius: see-through ? 10px : 0px;
+        border-width: 1px;
+        border-color: #ffffff1a;
+        background: see-through ? #0b0d13e0 : #0b0d13;
+    }
+    TouchArea {
+        mouse-cursor: pinned ? default : move;
+        pointer-event(event) => {
+            if !pinned && event.kind == PointerEventKind.down && event.button == PointerEventButton.left { root.drag(); }
+        }
+    }
+    box := VerticalLayout {
+        padding: 8px;
+        padding-top: 6px;
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 4px;
+            Image { source: @image-url("../assets/mark.png"); width: 16px; height: 16px; y: (parent.height - 16px) / 2; }
+            Text { text: heading; color: Theme.text-2; font-size: 11px; font-weight: 700; letter-spacing: 0.4px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            pin := OverlayButton {
+                label: pin-label;
+                active: pinned;
+                clicked => { root.toggle-pin(); }
+                Path {
+                    width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12;
+                    commands: "M4 1h4M5 1v4L3 7h6L7 5V1M6 7v4";
+                    stroke: pin.ink; stroke-width: 1.2px; fill: transparent;
+                }
+            }
+            OverlayButton {
+                label: copy-label;
+                opacity: can-copy ? 1 : 0.4;
+                clicked => { if can-copy { root.copy(); } }
+                Icon { d: copied ? Icons.check : Icons.copy; size: 13px; color: copied ? Theme.good : parent.ink; }
+            }
+            close := OverlayButton {
+                label: close-label;
+                clicked => { root.close-overlay(); }
+                Path { width: 9px; height: 9px; viewbox-width: 10; viewbox-height: 10; commands: "M0 0l10 10M10 0L0 10"; stroke: close.ink; stroke-width: 1.2px; }
+            }
+        }
+        for row in bars: OverlayRow { bar: row; }
+        if bars.length == 0: Text { text: empty; color: Theme.muted; font-size: 11.5px; height: 30px; horizontal-alignment: center; vertical-alignment: center; }
+        if note != "": Text { text: note; color: Theme.muted; font-family: Theme.mono; font-size: 10px; overflow: elide; horizontal-alignment: right; }
+    }
+}

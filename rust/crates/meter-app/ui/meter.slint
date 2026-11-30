@@ -111,6 +111,8 @@ export component ConfirmModal inherits Rectangle {
     private property <bool> reset: kind == "reset";
     private property <bool> unlink: kind == "disconnect";
     private property <bool> delete-run: kind == "delete-run";
+    // The first time the window hides to the tray instead of closing.
+    private property <bool> tray: kind == "background";
     background: #00000099;
     TouchArea { clicked => { MeterState.confirm = ""; } }
     FocusScope {
@@ -139,18 +141,18 @@ export component ConfirmModal inherits Rectangle {
                 width: 40px;
                 height: 40px;
                 border-radius: 10px;
-                background: (reset ? Theme.warn : Theme.bad).with-alpha(0.18);
-                Icon { d: reset ? Icons.history : Icons.stop; size: 20px; color: reset ? Theme.warn : Theme.bad; }
+                background: (tray ? Theme.accent : reset ? Theme.warn : Theme.bad).with-alpha(0.18);
+                Icon { d: tray ? Icons.overlay : reset ? Icons.history : Icons.stop; size: 20px; color: tray ? Theme.accent : reset ? Theme.warn : Theme.bad; }
             }
             Text {
-                text: unlink ? T.s("Disconnect this PC from your AlbionLab account?") : T.s(delete-run ? "Delete this run?" : reset ? "Reset the count?" : "End the session?");
+                text: unlink ? T.s("Disconnect this PC from your AlbionLab account?") : T.s(tray ? "Albion Meter keeps running in the background" : delete-run ? "Delete this run?" : reset ? "Reset the count?" : "End the session?");
                 color: Theme.text;
                 font-size: unlink ? 14px : 16px;
                 font-weight: 600;
                 wrap: word-wrap;
             }
             if !unlink: Text {
-                text: T.s(delete-run ? "This removes the run and its floors from the meter's history. The AlbionLab session it was published in stays." : reset ? "This clears the damage, healing and time of the current record. The players and the AlbionLab session stay." : "This finishes this session and its AlbionLab live session. Press Play to start a new one.");
+                text: T.s(tray ? "Closing the window hides it next to the clock, in the tray, and the capture goes on. Click the meter's icon there to open it again or show the overlay; Quit there closes it. This can be changed in the Capture tab." : delete-run ? "This removes the run and its floors from the meter's history. The AlbionLab session it was published in stays." : reset ? "This clears the damage, healing and time of the current record. The players and the AlbionLab session stay." : "This finishes this session and its AlbionLab live session. Press Play to start a new one.");
                 color: Theme.text-2;
                 font-size: 13px;
                 wrap: word-wrap;
@@ -159,11 +161,11 @@ export component ConfirmModal inherits Rectangle {
                 padding-top: 8px;
                 spacing: 10px;
                 alignment: end;
-                Button { text: T.s("Cancel"); clicked => { MeterState.confirm = ""; } }
+                Button { text: T.s(tray ? "Quit" : "Cancel"); clicked => { if tray { MeterState.confirmed("quit"); } else { MeterState.confirm = ""; } } }
                 Button {
-                    text: unlink ? T.s("Disconnect account") : T.s(delete-run ? "Delete run" : reset ? "Reset" : "End session");
-                    icon: unlink ? "" : reset ? Icons.history : Icons.stop;
-                    variant: reset ? "hold" : "danger-solid";
+                    text: unlink ? T.s("Disconnect account") : T.s(tray ? "Keep running" : delete-run ? "Delete run" : reset ? "Reset" : "End session");
+                    icon: unlink || tray ? "" : reset ? Icons.history : Icons.stop;
+                    variant: tray ? "primary" : reset ? "hold" : "danger-solid";
                     clicked => { MeterState.confirmed(kind); }
                 }
             }
@@ -496,6 +498,15 @@ component BarsPanel inherits Panel {
             Segmented {
                 SegButton { text: T.s("Damage"); active: damage; clicked => { MeterState.metric-changed("damage"); } }
                 SegButton { text: T.s("Healing"); active: !damage; clicked => { MeterState.metric-changed("healing"); } }
+            }
+            Button {
+                text: "Overlay";
+                icon: Icons.overlay;
+                icon-size: 15px;
+                pad: 10px;
+                tooltip: T.s(Shell.overlay-visible ? "Hide overlay" : "Show overlay");
+                variant: Shell.overlay-visible ? "ghost" : "";
+                clicked => { Shell.toggle-overlay(); }
             }
             CopyButton {
                 available: MeterState.copy-available;

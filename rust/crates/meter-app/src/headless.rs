@@ -17,16 +17,58 @@ use crate::{AppWindow, CatalogState, JournalState, MeterState, Shell, Theme};
 pub(crate) struct Headless {
     pub window: Rc<MinimalSoftwareWindow>,
     pub start: Instant,
+    /// The windows made after the first one (the overlay), each with its own buffer.
+    pub others: Rc<std::cell::RefCell<Vec<Rc<MinimalSoftwareWindow>>>>,
+    given: std::cell::Cell<bool>,
+}
+
+impl Headless {
+    pub fn new(window: Rc<MinimalSoftwareWindow>) -> Self {
+        Self { window, start: Instant::now(), others: Default::default(), given: Default::default() }
+    }
 }
 
 impl Platform for Headless {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
-        Ok(self.window.clone())
+        if !self.given.replace(true) {
+            return Ok(self.window.clone());
+        }
+        let other = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        self.others.borrow_mut().push(other.clone());
+        Ok(other)
     }
 
     fn duration_since_start(&self) -> std::time::Duration {
         self.start.elapsed()
     }
+}
+
+/// The overlay drawn over the screen behind it (the meter, standing in for the game), so its see-through background
+/// shows: 360 px of the screen's top left with the overlay at (30, 30).
+fn overlay_shot(overlay: &MinimalSoftwareWindow, behind: &[u8], behind_width: u32, output: &Path) -> Result<(), String> {
+    let (width, height) = (300u32, 420u32);
+    overlay.set_size(slint::PhysicalSize::new(width, height));
+    let mut buffer = vec![PremultipliedRgbaColor::default(); (width * height) as usize];
+    for _ in 0..3 {
+        slint::platform::update_timers_and_animations();
+        overlay.request_redraw();
+        overlay.draw_if_needed(|renderer| {
+            renderer.render(&mut buffer, width as usize);
+        });
+    }
+    let used = (0..height).rev().find(|&y| (0..width).any(|x| buffer[(y * width + x) as usize].alpha > 0)).map_or(height, |y| y + 1);
+    let (shot_width, shot_height) = (360u32, used + 60);
+    let mut rgba = Vec::with_capacity((shot_width * shot_height * 4) as usize);
+    for y in 0..shot_height {
+        for x in 0..shot_width {
+            let back = &behind[((y * behind_width + x) * 4) as usize..][..3];
+            let front = (x >= 30 && y >= 30 && x < 30 + width && y < 30 + used).then(|| buffer[((y - 30) * width + x - 30) as usize]);
+            let mix = |channel: usize, value: u8| front.map_or(back[channel], |pixel| (u32::from(value) + u32::from(back[channel]) * (255 - u32::from(pixel.alpha)) / 255) as u8);
+            let pixel = front.unwrap_or_default();
+            rgba.extend([mix(0, pixel.red), mix(1, pixel.green), mix(2, pixel.blue), 255]);
+        }
+    }
+    std::fs::write(output, crate::screenshots::png(shot_width, shot_height, &rgba)).map_err(|error| format!("{}: {error}", output.display()))
 }
 
 /// The state the React side clicks into before its screenshot.
@@ -113,7 +155,7 @@ pub fn run_runtime(config: meter_runtime::Config, item_ids: crate::journal::Item
     use crate::feed::{Command, FeedEvent, MeterFeed};
     use std::time::Duration;
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(Headless { window: window.clone(), start: Instant::now() })).map_err(|error| error.to_string())?;
+    slint::platform::set_platform(Box::new(Headless::new(window.clone()))).map_err(|error| error.to_string())?;
     let app = AppWindow::new().map_err(|error| error.to_string())?;
     let (width, height) = size;
     window.set_size(slint::PhysicalSize::new(width, height));
@@ -197,7 +239,9 @@ pub fn run(fixture_path: &Path, name: &str, output: &Path) -> Result<(), String>
         return card(screen, output);
     }
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(Headless { window: window.clone(), start: Instant::now() })).map_err(|error| error.to_string())?;
+    let platform = Headless::new(window.clone());
+    let others = platform.others.clone();
+    slint::platform::set_platform(Box::new(platform)).map_err(|error| error.to_string())?;
     let app = AppWindow::new().map_err(|error| error.to_string())?;
     let (width, height) = (screen.width as u32, screen.height as u32);
     window.set_size(slint::PhysicalSize::new(width, height));
@@ -231,6 +275,11 @@ pub fn run(fixture_path: &Path, name: &str, output: &Path) -> Result<(), String>
     let rgba: Vec<u8> = buffer.iter().flat_map(|pixel| [pixel.red, pixel.green, pixel.blue, 255]).collect();
     if let Some(parent) = output.parent() {
         let _ = std::fs::create_dir_all(parent);
+    }
+    if screen.ui.overlay {
+        controller.borrow_mut().show_overlay(true);
+        let overlay = others.borrow().last().cloned().ok_or("the overlay made no window")?;
+        return overlay_shot(&overlay, &rgba, width, output);
     }
     std::fs::write(output, crate::screenshots::png(width, height, &rgba)).map_err(|error| format!("{}: {error}", output.display()))?;
     drop(controller);

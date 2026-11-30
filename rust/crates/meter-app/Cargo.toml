@@ -5,7 +5,7 @@ edition.workspace = true
 
 [dependencies]
 # winit + femtovg (OpenGL) with the software renderer as the fallback for machines without a usable GPU driver; no Qt,
-# no Skia, no accessibility bridge, no system tray: they would double the binary.
+# no Skia, no accessibility bridge (the tray icon is a small native one, below).
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "software-renderer-path", "unstable-winit-030"] }
 
 # Finds a control by its accessible label to hover it in fixture screenshots (feature `parity`, used by
@@ -30,6 +30,18 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 [target.'cfg(windows)'.dependencies]
 slint = { version = "1.19", default-features = false, features = ["renderer-femtovg"] }
 meter-capture.workspace = true
+
+# The icon in the notification area (tray), which keeps the meter reachable while it runs in the background: the Win32
+# one on Windows (no GTK: tray-icon's default libappindicator is off), a D-Bus StatusNotifierItem on Linux through the
+# zbus Slint already links (same async-io executor, so nothing is duplicated).
+[target.'cfg(windows)'.dependencies.tray-icon]
+version = "0.27"
+default-features = false
+
+[target.'cfg(target_os = "linux")'.dependencies.ksni]
+version = "0.3.8"
+default-features = false
+features = ["async-io", "blocking"]
 
 # The system's own file and folder pickers (IFileDialog, NSOpenPanel); Linux asks zenity or kdialog instead.
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

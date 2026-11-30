@@ -326,7 +326,7 @@ fn header_views_language_and_window_actions() {
     ui.click("Maximize");
     ui.click("Close");
     let actions = ui.controller.borrow().window_actions.clone();
-    assert_eq!(actions, ["drag", "resize-s", "resize-e", "resize-nw", "minimize", "maximize", "close"]);
+    assert_eq!(actions, ["drag", "resize-s", "resize-e", "resize-nw", "minimize", "maximize", "close", "quit"]);
 }
 
 #[test]
@@ -497,4 +497,89 @@ fn a_legend_chip_hides_its_series_and_shows_it_again() {
     assert!(journal.get_all_hidden(), "with every series hidden the chart says so");
     journal.invoke_grouping_changed("item".into());
     assert!(!journal.get_all_hidden(), "another grouping starts with everything shown");
+}
+
+#[test]
+fn the_overlay_shows_the_meter_moves_pins_copies_and_closes() {
+    let ui = start("meter-damage", Language::En);
+    let shell = ui.app.global::<Shell>();
+    assert_eq!(ui.find("Overlay").accessible_description().as_deref(), Some("Show overlay"));
+    ui.click("Overlay");
+    let overlay = ui.controller.borrow().overlay().expect("the overlay window was made");
+    assert!(overlay.window().is_visible());
+    assert!(shell.get_overlay_visible());
+    let players = ui.app.global::<MeterState>().get_bars().row_count();
+    assert_eq!(overlay.get_bars().row_count(), players.min(10), "the first ten players of the meter");
+    assert!(overlay.get_heading().starts_with("DAMAGE · "));
+    let find = |label: &str| ElementHandle::find_by_accessible_label(&overlay, label).next().unwrap_or_else(|| panic!("no overlay control labelled {label:?}"));
+    // Pressing the body moves it; pinned, it stays put.
+    let press = |x: f32, y: f32| {
+        let position = LogicalPosition::new(x, y);
+        overlay.window().dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+        overlay.window().dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+        mock_elapsed_time(Duration::from_millis(16));
+    };
+    press(60.0, 14.0);
+    find("Lock in place").mock_single_click(PointerEventButton::Left);
+    assert!(overlay.get_pinned());
+    press(60.0, 14.0);
+    let drags = ui.controller.borrow().window_actions.iter().filter(|action| *action == "overlay-drag").count();
+    assert_eq!(drags, 1, "a pinned overlay is not dragged");
+    find("Unlock position").mock_single_click(PointerEventButton::Left);
+    assert!(!overlay.get_pinned());
+    // Copy puts the ranking text on the clipboard, as Copy → Ranking as text does.
+    find("Copy ranking as text").mock_single_click(PointerEventButton::Left);
+    assert_eq!(ui.app.get_clipboard(), ranking_text(&ui.snapshot(), Metric::Damage));
+    assert!(overlay.get_copied());
+    mock_elapsed_time(Duration::from_millis(1600));
+    assert!(!overlay.get_copied());
+    // Close hides it (the tray opens it again); hidden, its rows are let go.
+    find("Close overlay").mock_single_click(PointerEventButton::Left);
+    assert!(!overlay.window().is_visible());
+    assert!(!shell.get_overlay_visible());
+    assert_eq!(overlay.get_bars().row_count(), 0);
+    ui.controller.borrow_mut().tray_action(crate::tray::Action::ToggleOverlay);
+    assert!(overlay.window().is_visible(), "the tray's menu shows it again");
+}
+
+#[test]
+fn closing_hides_to_the_tray_after_a_note_or_quits_without_background_mode() {
+    let ui = start("meter-damage", Language::En);
+    let meter = ui.app.global::<MeterState>();
+    let shell = ui.app.global::<Shell>();
+    assert!(ui.all("Keep running in the background when closed").is_empty(), "no tray, no option");
+    {
+        let mut controller = ui.controller.borrow_mut();
+        controller.tray_available = true;
+        controller.background = true;
+    }
+    ui.controller.borrow_mut().restore_desktop();
+    assert!(shell.get_can_background() && shell.get_background(), "on unless turned off");
+    let actions = || ui.controller.borrow().window_actions.clone();
+    // The first close explains the tray; Escape keeps the window.
+    ui.click("Close");
+    assert_eq!(meter.get_confirm(), "background");
+    ui.key(Key::Escape);
+    assert_eq!(meter.get_confirm(), "");
+    assert!(ui.app.window().is_visible());
+    ui.click("Close");
+    ui.click("Keep running");
+    assert_eq!(actions().last().map(String::as_str), Some("hide-to-tray"));
+    assert!(!ui.app.window().is_visible());
+    // The tray opens it again; from then on closing hides it without asking.
+    ui.controller.borrow_mut().tray_action(crate::tray::Action::Open);
+    assert!(ui.app.window().is_visible());
+    ui.click("Close");
+    assert_eq!(meter.get_confirm(), "");
+    assert_eq!(actions().last().map(String::as_str), Some("hide-to-tray"));
+    // Turned off in the Capture tab, closing quits.
+    ui.controller.borrow_mut().tray_action(crate::tray::Action::Open);
+    ui.click("Capture");
+    ui.activate("Keep running in the background when closed");
+    assert!(!shell.get_background());
+    ui.click("Close");
+    assert_eq!(actions().last().map(String::as_str), Some("quit"));
+    // The tray's Quit quits too.
+    ui.controller.borrow_mut().tray_action(crate::tray::Action::Quit);
+    assert_eq!(actions().iter().filter(|action| *action == "quit").count(), 2);
 }

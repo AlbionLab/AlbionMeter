@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use slint::ComponentHandle;
@@ -137,7 +136,7 @@ pub fn card(snapshot: &Snapshot, metric: Metric, language: Language, icons: &Has
 /// Renders the card at twice its size: (width, height, RGBA). Must run in a process of its own (it sets the platform).
 pub fn render(card: &Card) -> Result<(u32, u32, Vec<u8>), String> {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    slint::platform::set_platform(Box::new(crate::headless::Headless { window: window.clone(), start: Instant::now() })).map_err(|error| error.to_string())?;
+    slint::platform::set_platform(Box::new(crate::headless::Headless::new(window.clone()))).map_err(|error| error.to_string())?;
     let component = RankingCard::new().map_err(|error| error.to_string())?;
     component.set_heading(card.title.as_str().into());
     component.set_subtitle(card.subtitle.as_str().into());

@@ -401,6 +401,8 @@ pub struct Ui {
     pub card: String,
     /// How far the main area is scrolled down, in pixels.
     pub scroll: f32,
+    /// The screenshot is the floating overlay over the screen instead of the window.
+    pub overlay: bool,
 }
 
 pub struct Screen {
@@ -516,6 +518,7 @@ pub fn screen(path: &Path, name: &str) -> Result<Screen, String> {
             tab: text(&ui, "tab").unwrap_or_default(),
             card: text(&ui, "card").unwrap_or_default(),
             scroll: ui.get("scroll").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            overlay: ui.get("overlay").and_then(Value::as_bool).unwrap_or(false),
         },
         width: window.get("width").and_then(Value::as_f64).unwrap_or(1280.0) as f32,
         height: window.get("height").and_then(Value::as_f64).unwrap_or(820.0) as f32,

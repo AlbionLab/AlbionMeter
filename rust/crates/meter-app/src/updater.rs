@@ -1,4 +1,5 @@
-//! Updates with Velopack, as electron-updater did in desktop/main.js: a check at start and every six hours, the download
+//! Updates with Velopack, as electron-updater did in desktop/main.js: a check at start, every hour and when the
+//! window comes back from the tray (a meter left in the tray never starts again), the download
 //! with its progress, "ready" in the update toast, and the install either when the player restarts from the toast or
 //! when the meter closes. Only an installed meter updates (Velopack says so; a development build does not).
 //!
@@ -17,7 +18,9 @@ use velopack::{UpdateCheck, UpdateInfo, UpdateManager, UpdateOptions};
 use crate::feed::UpdateState;
 
 pub const FEED: &str = "https://github.com/AlbionLab/AlbionMeter/releases/download/rust-latest";
-const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+/// Bringing the window back checks again only when the last check is older than this.
+const RECHECK_AFTER: Duration = Duration::from_secs(10 * 60);
 
 /// The downloaded update, and whether the player asked to restart into it.
 struct Pending {
@@ -27,6 +30,9 @@ struct Pending {
 }
 
 static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
+/// Wakes the update thread for an early check, and when the last one ran.
+static WAKE: Mutex<Option<std::sync::mpsc::Sender<()>>> = Mutex::new(None);
+static LAST_CHECK: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
 fn pending() -> std::sync::MutexGuard<'static, Option<Pending>> {
     PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -45,12 +51,25 @@ fn manager() -> Option<UpdateManager> {
 pub fn watch(publish: impl Fn(UpdateState) + Send + Sync + 'static) {
     let Some(manager) = manager() else { return };
     *pending() = Some(Pending { manager: manager.clone(), update: None, restart: false });
+    let (wake, woken) = std::sync::mpsc::channel();
+    *WAKE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(wake);
     let _ = std::thread::Builder::new().name("updates".into()).spawn(move || {
         loop {
+            *LAST_CHECK.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(std::time::Instant::now());
             check(&manager, &publish);
-            std::thread::sleep(CHECK_EVERY);
+            if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) = woken.recv_timeout(CHECK_EVERY) {
+                std::thread::sleep(CHECK_EVERY);
+            }
         }
     });
+}
+
+/// The window came back (a second start, the tray): checks now unless it did a few minutes ago.
+pub fn check_soon() {
+    let recent = LAST_CHECK.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some_and(|last| last.elapsed() < RECHECK_AFTER);
+    if !recent && let Some(wake) = WAKE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref() {
+        let _ = wake.send(());
+    }
 }
 
 fn check(manager: &UpdateManager, publish: &(impl Fn(UpdateState) + Sync)) {

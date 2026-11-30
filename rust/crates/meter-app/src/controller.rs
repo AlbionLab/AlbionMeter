@@ -1502,6 +1502,7 @@ impl Controller {
     /// A second start of the meter brings this one to the front.
     pub fn focus_window(&self) {
         use slint::winit_030::WinitWindowAccessor;
+        crate::updater::check_soon();
         self.with_app(|app| {
             // Hidden in the tray, it comes back first.
             let _ = app.show();

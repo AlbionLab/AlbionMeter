@@ -373,6 +373,21 @@ async fn a_record_published_while_its_session_is_disconnected_does_not_bring_the
 }
 
 #[tokio::test]
+async fn a_new_session_tells_the_site_which_meter_version_records_it() {
+    let invoke: Invoke = Arc::new(|_| Box::pin(async { Some(Ok(json!(1))) }));
+    let site = FakeSite::start(sessions_site(|_| (200, "{}".into())), invoke).await;
+    let directory = TempDir::new("version");
+    std::fs::write(directory.path().join("albionlab.json"), r#"{"deviceToken":"device"}"#).unwrap();
+    let lab = service(directory.path(), &site, live_record("running"));
+    lab.publish(&crate::CancellationToken::new()).await.unwrap();
+    let seen = site.seen.lock().unwrap();
+    let create = seen.requests.iter().find(|request| request.path == "/api/sessions").expect("a session was created");
+    let body: Value = serde_json::from_str(&create.body).unwrap();
+    assert_eq!(body["meterVersion"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(create.user_agent.as_deref(), Some(concat!("AlbionMeter/", env!("CARGO_PKG_VERSION"))));
+}
+
+#[tokio::test]
 async fn a_session_the_site_no_longer_has_is_replaced_and_a_failed_create_waits() {
     let invoke: Invoke = Arc::new(|_| Box::pin(async { Some(Err("Session not found.".into())) }));
     let site = FakeSite::start(sessions_site(|_| (404, "{}".into())), invoke).await;

@@ -16,6 +16,7 @@ pub struct Request {
     pub method: String,
     pub path: String,
     pub authorization: Option<String>,
+    pub user_agent: Option<String>,
     pub body: String,
 }
 
@@ -97,7 +98,7 @@ async fn serve(mut stream: TcpStream, http: Http, seen: Arc<Mutex<Seen>>) {
         buffer.extend_from_slice(&chunk[..read]);
     }
     let body = String::from_utf8_lossy(&buffer[head_end..(head_end + length).min(buffer.len())]).into_owned();
-    let request = Request { method, path, authorization: header("authorization"), body };
+    let request = Request { method, path, authorization: header("authorization"), user_agent: header("user-agent"), body };
     seen.lock().unwrap().requests.push(request.clone());
     let (status, body) = http(request).await;
     let head = format!("HTTP/1.1 {status} Fake\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());

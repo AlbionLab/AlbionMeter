@@ -322,6 +322,10 @@ fn combat_weapons(record: &CombatSnapshot) -> HashMap<String, Fallback> {
     best.into_iter().map(|(player, index, item, _, _)| (player, Fallback { item, index: Some(index as i32) })).collect()
 }
 
+/// This meter's version, shown on AlbionLab beside each session it records.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const USER_AGENT: &str = concat!("AlbionMeter/", env!("CARGO_PKG_VERSION"));
+
 impl AlbionLabService {
     /// `configured` is the AlbionLab address from the settings (`AlbionLab:Url`), defaulting to albionlab.app.
     pub fn new(storage: &Path, configured: Option<&str>, context: Arc<dyn LabContext>) -> Self {
@@ -331,7 +335,8 @@ impl AlbionLabService {
             inner: Arc::new(Inner {
                 server: server(configured),
                 settings_path,
-                http: reqwest::Client::builder().timeout(Duration::from_secs(15)).build().expect("HTTP client"),
+                // AlbionLab shows which meter version recorded a session; the User-Agent says it on every request too.
+                http: reqwest::Client::builder().timeout(Duration::from_secs(15)).user_agent(USER_AGENT).build().expect("HTTP client"),
                 context,
                 state: Mutex::new(state),
             }),
@@ -704,7 +709,7 @@ impl AlbionLabService {
             .http
             .post(format!("{}/api/sessions", self.inner.server))
             .bearer_auth(token)
-            .json(&json!({"startedAt": started, "visibility": visibility, "anonymize": anonymize}))
+            .json(&json!({"startedAt": started, "visibility": visibility, "anonymize": anonymize, "meterVersion": VERSION}))
             .send()
             .await?;
         let status = response.status();

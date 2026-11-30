@@ -256,16 +256,8 @@ fn main() -> Result<(), slint::PlatformError> {
         use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
         let weak = Rc::downgrade(&controller);
         app.window().on_winit_window_event(move |window, event| {
-            // Moving to a monitor with another scale (Windows), the window keeps its look, so its pixel size follows the
-            // scale; a window taller than the new monitor then sat mostly on the old one, which sent the scale back and
-            // forth while it was dragged. It is kept inside the monitor it moves to.
-            if let WindowEvent::ScaleFactorChanged { scale_factor, inner_size_writer } = event {
-                let old = window.size();
-                let ratio = *scale_factor / f64::from(window.scale_factor());
-                let wanted = (f64::from(old.width) * ratio, f64::from(old.height) * ratio);
-                if let Some(fitted) = window.with_winit_window(|winit| winit.current_monitor()).flatten().map(|monitor| fit(wanted, monitor.size())) {
-                    let _ = inner_size_writer.clone().request_inner_size(fitted);
-                }
+            if let Some(result) = desktop::hold_scale(window, event) {
+                return result;
             }
             if matches!(event, WindowEvent::Resized(_))
                 && let Some(controller) = weak.upgrade()
@@ -288,17 +280,8 @@ fn main() -> Result<(), slint::PlatformError> {
     if real {
         let weak = app.as_weak();
         slint::Timer::single_shot(std::time::Duration::from_millis(200), move || {
-            use slint::winit_030::WinitWindowAccessor;
-            let Some(app) = weak.upgrade() else { return };
-            let window = app.window();
-            if window.is_maximized() {
-                return;
-            }
-            let size = window.size();
-            if let Some(fitted) = window.with_winit_window(|winit| winit.current_monitor()).flatten().map(|monitor| fit((f64::from(size.width), f64::from(size.height)), monitor.size()))
-                && (fitted.width != size.width || fitted.height != size.height)
-            {
-                window.set_size(slint::PhysicalSize::new(fitted.width, fitted.height));
+            if let Some(app) = weak.upgrade() {
+                fit_to_monitor(app.window());
             }
         });
     }
@@ -353,6 +336,20 @@ fn main() -> Result<(), slint::PlatformError> {
 fn item_ids(config: &meter_runtime::Config) -> journal::ItemIds {
     let catalog = config.assets.as_ref().and_then(|assets| meter_core::CombatSourceCatalog::load(assets.join("combat.json")));
     Rc::new(move |index| catalog.as_ref().and_then(|catalog| catalog.find_item(index)).map(|item| std::sync::Arc::from(item.id.as_str())))
+}
+
+/// A window that is not maximized brought inside the monitor it is on.
+fn fit_to_monitor(window: &slint::Window) {
+    use slint::winit_030::WinitWindowAccessor;
+    if window.is_maximized() || window.is_fullscreen() {
+        return;
+    }
+    let size = window.size();
+    if let Some(fitted) = window.with_winit_window(|winit| winit.current_monitor()).flatten().map(|monitor| fit((f64::from(size.width), f64::from(size.height)), monitor.size()))
+        && (fitted.width != size.width || fitted.height != size.height)
+    {
+        window.set_size(slint::PhysicalSize::new(fitted.width, fitted.height));
+    }
 }
 
 /// A window size in physical pixels kept inside a monitor: at most 95 % of its width and 90 % of its height (room for

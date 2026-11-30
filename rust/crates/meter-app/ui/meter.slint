@@ -382,19 +382,24 @@ component AlbionLabCard inherits Panel {
                     Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: Theme.muted; }
                     Text { text: T.s(recording ? "Creating the session…" : "No live session"); color: Theme.text; font-size: 13px; font-weight: 700; vertical-alignment: center; }
                 }
+                // The explanation wraps instead of pushing "My sessions" out of the card in a narrow window.
                 Text {
                     text: T.s(recording ? "The live session on AlbionLab is being created." : "Press Play: each record becomes a new live session on AlbionLab, and End closes it.");
                     color: Theme.muted;
                     font-size: 13px;
                     vertical-alignment: center;
-                    horizontal-stretch: 0;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
                 }
                 Button { text: T.s("My sessions"); clicked => { Shell.open-url(LabState.server + "/account"); } }
                 Rectangle { horizontal-stretch: 1; }
             }
             if LabState.session-error != "": Text { text: LabState.session-error; color: #f3a294; font-size: 13px; wrap: word-wrap; }
             // While a session is live the card is one row; its name, visibility and privacy open with Session options.
-            if !session || LabState.expanded: HorizontalLayout {
+            // Name and visibility side by side; the two options beside them when the card is wide, under them otherwise
+            // (beside them in a narrow window they squeezed the name field to a few letters).
+            if (!session || LabState.expanded) && wide: HorizontalLayout {
                 padding-top: 2px;
                 spacing: 18px;
                 VerticalLayout {
@@ -424,6 +429,43 @@ component AlbionLabCard inherits Panel {
                 VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 10px;
+                    alignment: start;
+                    Check { text: T.s("Hide other players' names"); checked: LabState.anonymize; toggled(value) => { LabState.set-anonymize(value); } }
+                    Check { text: T.s("Share dungeon location (map names)"); checked: LabState.share-location; toggled(value) => { LabState.set-share-location(value); } }
+                }
+            }
+            if (!session || LabState.expanded) && !wide: HorizontalLayout {
+                padding-top: 2px;
+                spacing: 18px;
+                VerticalLayout {
+                    horizontal-stretch: 1.3;
+                    spacing: 7px;
+                    Text { text: T.s("Session name").to-uppercase(); color: Theme.muted; font-size: 11px; font-weight: 700; letter-spacing: 0.88px; }
+                    SessionName { }
+                }
+                Rectangle { width: 1px; background: Theme.border; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 7px;
+                    alignment: start;
+                    Text { text: T.s("Visibility").to-uppercase(); color: Theme.muted; font-size: 11px; font-weight: 700; letter-spacing: 0.88px; }
+                    Select {
+                        label: T.s("Visibility");
+                        selected: LabState.visibility == "public" ? 1 : LabState.visibility == "private" ? 2 : 0;
+                        options: [
+                            { value: "unlisted", label: T.s("Unlisted — anyone with the link") },
+                            { value: "public", label: T.s("Public — listed on AlbionLab") },
+                            { value: "private", label: T.s("Private — only me") },
+                        ];
+                        changed(value) => { LabState.set-visibility(value); }
+                    }
+                }
+            }
+            if (!session || LabState.expanded) && !wide: HorizontalLayout {
+                spacing: 18px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 8px;
                     alignment: start;
                     Check { text: T.s("Hide other players' names"); checked: LabState.anonymize; toggled(value) => { LabState.set-anonymize(value); } }
                     Check { text: T.s("Share dungeon location (map names)"); checked: LabState.share-location; toggled(value) => { LabState.set-share-location(value); } }

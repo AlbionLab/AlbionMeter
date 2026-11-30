@@ -25,7 +25,9 @@ export component AppWindow inherits Window {
     title: "Albion Meter";
     icon: @image-url("../assets/icon.png");
     no-frame: true;
-    min-width: 820px;
+    // Below about 1000 px the Dungeons tab, the AlbionLab card and the tables broke (panels over each other, columns cut):
+    // 1080 still fits a 1366 × 768 laptop at 125 % (1093 × 614, less the task bar).
+    min-width: 1080px;
     min-height: 560px;
     preferred-width: 1280px;
     preferred-height: 820px;

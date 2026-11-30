@@ -1359,6 +1359,8 @@ impl Controller {
             if self.overlay.is_none() {
                 match OverlayWindow::new() {
                     Ok(overlay) => {
+                        use slint::winit_030::{EventResult, WinitWindowAccessor};
+                        overlay.window().on_winit_window_event(|window, event| desktop::hold_scale(window, event).unwrap_or(EventResult::Propagate));
                         self.bind_overlay(&overlay);
                         self.overlay = Some(overlay);
                     }

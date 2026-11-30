@@ -864,15 +864,15 @@ component FloorsTable {
             HorizontalLayout {
                 padding-left: 14px;
                 padding-right: 14px;
-                Th { width: 100px; text: T.s("FLOOR"); }
-                Th { width: 220px; text: T.s("MAP"); }
+                Th { width: 76px; text: T.s("FLOOR"); }
+                Th { width: 128px; text: T.s("MAP"); }
                 // The section is the party's: DPS and HPS alone fit columns that "Party DPS" overflowed into its neighbour.
-                Th { horizontal-stretch: 1; min-width: 64px; preferred-width: 0px; text: T.s("TIME"); horizontal-alignment: right; }
-                Th { horizontal-stretch: 1; min-width: 64px; preferred-width: 0px; text: T.s("DAMAGE"); horizontal-alignment: right; }
-                Th { horizontal-stretch: 1; min-width: 64px; preferred-width: 0px; text: "DPS"; horizontal-alignment: right; }
-                Th { horizontal-stretch: 1; min-width: 64px; preferred-width: 0px; text: T.s("HEALING"); horizontal-alignment: right; }
-                Th { horizontal-stretch: 1; min-width: 64px; preferred-width: 0px; text: "HPS"; horizontal-alignment: right; }
-                Th { width: 180px; text: T.s("    SHARE OF DUNGEON"); }
+                Th { horizontal-stretch: 1; min-width: 56px; preferred-width: 0px; text: T.s("TIME"); horizontal-alignment: right; }
+                Th { horizontal-stretch: 1; min-width: 56px; preferred-width: 0px; text: T.s("DAMAGE"); horizontal-alignment: right; }
+                Th { horizontal-stretch: 1; min-width: 56px; preferred-width: 0px; text: "DPS"; horizontal-alignment: right; }
+                Th { horizontal-stretch: 1; min-width: 56px; preferred-width: 0px; text: T.s("HEALING"); horizontal-alignment: right; }
+                Th { horizontal-stretch: 1; min-width: 56px; preferred-width: 0px; text: "HPS"; horizontal-alignment: right; }
+                Th { width: 140px; text: T.s("    SHARE OF DUNGEON"); }
             }
             Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
         }
@@ -883,20 +883,20 @@ component FloorsTable {
             HorizontalLayout {
                 padding-left: 14px;
                 padding-right: 14px;
-                Text { width: 100px; text: row.label; color: Theme.text; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                Text { width: 76px; text: row.label; color: Theme.text; font-size: 13px; font-weight: 700; vertical-alignment: center; }
                 VerticalLayout {
-                    width: 220px;
+                    width: 128px;
                     alignment: center;
                     spacing: 2px;
                     Text { text: row.map; color: Theme.text-2; font-size: 13px; overflow: elide; }
                     Text { text: row.map-id; color: Theme.muted; font-size: 11px; }
                 }
-                Td { horizontal-stretch: 1; min-width: 64px; preferred-width: 0px; text: row.time; }
-                Td { horizontal-stretch: 1; min-width: 64px; preferred-width: 0px; text: row.damage; }
-                Td { horizontal-stretch: 1; min-width: 64px; preferred-width: 0px; text: row.dps; }
-                Td { horizontal-stretch: 1; min-width: 64px; preferred-width: 0px; text: row.healing; }
-                Td { horizontal-stretch: 1; min-width: 64px; preferred-width: 0px; text: row.hps; }
-                HorizontalLayout { width: 180px; padding-left: 14px; ShareBar { min-width: 0px; value: row.share; y: (parent.height - self.height) / 2; } }
+                Td { horizontal-stretch: 1; min-width: 56px; preferred-width: 0px; text: row.time; }
+                Td { horizontal-stretch: 1; min-width: 56px; preferred-width: 0px; text: row.damage; }
+                Td { horizontal-stretch: 1; min-width: 56px; preferred-width: 0px; text: row.dps; }
+                Td { horizontal-stretch: 1; min-width: 56px; preferred-width: 0px; text: row.healing; }
+                Td { horizontal-stretch: 1; min-width: 56px; preferred-width: 0px; text: row.hps; }
+                HorizontalLayout { width: 140px; padding-left: 14px; ShareBar { min-width: 0px; value: row.share; y: (parent.height - self.height) / 2; } }
             }
             Rectangle { y: parent.height - 1px; height: 1px; background: Theme.row; }
             touch := TouchArea { mouse-cursor: pointer; clicked => { JournalState.select-floor(row.number); } }

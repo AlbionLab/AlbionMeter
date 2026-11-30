@@ -117,6 +117,20 @@ pub fn save_overlay(overlay: &Overlay) {
 }
 
 /// Wayland gives an app no way to keep its window above others (the compositor decides), so the option is not offered.
+/// Moving to a monitor with another scale (Windows), a window keeps its size in pixels and the scale it had: growing with
+/// the scale, the meter became taller than the new monitor and sat mostly on the old one, which sent the scale back and
+/// forth while it was dragged, and both windows kept trying to change size. Elsewhere the scale is followed as usual.
+pub fn hold_scale(window: &slint::Window, event: &slint::winit_030::winit::event::WindowEvent) -> Option<slint::winit_030::EventResult> {
+    #[cfg(windows)]
+    if let slint::winit_030::winit::event::WindowEvent::ScaleFactorChanged { inner_size_writer, .. } = event {
+        let size = window.size();
+        let _ = inner_size_writer.clone().request_inner_size(slint::winit_030::winit::dpi::PhysicalSize::new(size.width, size.height));
+        return Some(slint::winit_030::EventResult::PreventDefault);
+    }
+    let _ = (window, event);
+    None
+}
+
 pub fn can_pin() -> bool {
     !wayland()
 }

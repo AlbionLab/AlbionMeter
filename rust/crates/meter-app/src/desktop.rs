@@ -162,6 +162,83 @@ pub fn hold_scale(window: &slint::Window, event: &slint::winit_030::winit::event
     None
 }
 
+/// A window or monitor rectangle in physical pixels: x, y, width, height.
+pub type Rect = (i32, i32, u32, u32);
+
+/// The height of the strip at the top of a window (its header: the drag area and the buttons) that has to be on a
+/// monitor for the window to be reachable, and the least of its width that does.
+const REACH: i64 = 48;
+
+/// A window rectangle brought onto `monitors`: left where it is while its header can still be reached on one of
+/// them, else moved inside the nearest monitor (the one it overlaps most, or the closest), no bigger than it. A
+/// position saved on a monitor since unplugged, with a resolution since lowered, or while minimized (Windows parks a
+/// minimized window at -32000, -32000) would otherwise leave the window where it cannot be seen or reached. Without
+/// monitors to go by it is left alone.
+pub fn fit_on_monitors(rect: Rect, monitors: &[Rect]) -> Rect {
+    let (x, y, width, height) = (i64::from(rect.0), i64::from(rect.1), i64::from(rect.2), i64::from(rect.3));
+    let edges = |&(mx, my, mw, mh): &Rect| (i64::from(mx), i64::from(my), i64::from(mx) + i64::from(mw), i64::from(my) + i64::from(mh));
+    let reachable = |monitor: &Rect| {
+        let (left, top, right, bottom) = edges(monitor);
+        let strip = REACH.min(height);
+        top <= y && y + strip <= bottom && (x + width).min(right) - x.max(left) >= REACH.min(width)
+    };
+    if monitors.is_empty() || monitors.iter().any(reachable) {
+        return rect;
+    }
+    let overlap = |monitor: &Rect| {
+        let (left, top, right, bottom) = edges(monitor);
+        ((x + width).min(right) - x.max(left)).max(0) * ((y + height).min(bottom) - y.max(top)).max(0)
+    };
+    let distance = |monitor: &Rect| {
+        let (left, top, right, bottom) = edges(monitor);
+        let (cx, cy) = (x + width / 2, y + height / 2);
+        let (dx, dy) = (cx.clamp(left, right) - cx, cy.clamp(top, bottom) - cy);
+        dx * dx + dy * dy
+    };
+    let nearest = monitors.iter().min_by_key(|monitor| (std::cmp::Reverse(overlap(monitor)), distance(monitor))).expect("monitors is not empty");
+    let (left, top, right, bottom) = edges(nearest);
+    let (width, height) = (width.min(right - left), height.min(bottom - top));
+    (x.clamp(left, right - width) as i32, y.clamp(top, bottom - height) as i32, width as u32, height as u32)
+}
+
+/// Puts a shown window where it can be seen and reached (`fit_on_monitors`), by its winit window's monitors. Nothing
+/// happens before that window exists (it is made at the event loop's turn after `show`), where the position is not
+/// known (Wayland), or while the window is minimized, maximized or full screen.
+pub fn keep_on_screen(window: &slint::Window) {
+    use slint::winit_030::WinitWindowAccessor;
+    if window.is_maximized() || window.is_fullscreen() {
+        return;
+    }
+    let placed = window.with_winit_window(|winit| {
+        if winit.is_minimized() == Some(true) {
+            return None;
+        }
+        let position = winit.outer_position().ok()?;
+        let size = winit.outer_size();
+        let monitors: Vec<Rect> = winit.available_monitors().map(|monitor| (monitor.position().x, monitor.position().y, monitor.size().width, monitor.size().height)).collect();
+        Some(((position.x, position.y, size.width, size.height), monitors))
+    });
+    let Some(Some((rect, monitors))) = placed else { return };
+    let fitted = fit_on_monitors(rect, &monitors);
+    if (fitted.2, fitted.3) != (rect.2, rect.3) {
+        window.set_size(slint::PhysicalSize::new(fitted.2, fitted.3));
+    }
+    if (fitted.0, fitted.1) != (rect.0, rect.1) {
+        window.set_position(slint::PhysicalPosition::new(fitted.0, fitted.1));
+    }
+}
+
+/// `keep_on_screen` once the window `show` asked for is on the screen: its winit window is made at the event loop's
+/// next turn, so this looks a moment later.
+pub fn keep_on_screen_soon<C: slint::ComponentHandle + 'static>(component: &C) {
+    let weak = component.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_millis(100), move || {
+        if let Some(component) = weak.upgrade() {
+            keep_on_screen(component.window());
+        }
+    });
+}
+
 pub fn can_pin() -> bool {
     !wayland()
 }
@@ -483,5 +560,45 @@ pub fn elevate_on_windows() {
             std::process::exit(0);
         }
         eprintln!("running without administrator rights: packet capture will not start");
+    }
+}
+
+#[cfg(test)]
+mod fit_on_monitors_tests {
+    use super::fit_on_monitors;
+
+    // A 2560 × 1440 main monitor with a 1920 × 1080 one to its right.
+    const TWO: [(i32, i32, u32, u32); 2] = [(0, 0, 2560, 1440), (2560, 0, 1920, 1080)];
+
+    #[test]
+    fn a_window_whose_header_is_on_a_monitor_stays_where_it_is() {
+        assert_eq!(fit_on_monitors((100, 100, 300, 256), &TWO), (100, 100, 300, 256));
+        // Half past the right edge, or past the bottom, is still reachable.
+        assert_eq!(fit_on_monitors((4300, 500, 300, 256), &TWO), (4300, 500, 300, 256));
+        assert_eq!(fit_on_monitors((100, 1300, 300, 256), &TWO), (100, 1300, 300, 256));
+        // Across the two monitors too.
+        assert_eq!(fit_on_monitors((2400, 200, 300, 256), &TWO), (2400, 200, 300, 256));
+    }
+
+    #[test]
+    fn a_window_off_every_monitor_comes_inside_the_nearest_one() {
+        // Saved while minimized (Windows), or on a monitor since unplugged: the right one is gone.
+        assert_eq!(fit_on_monitors((-32000, -32000, 300, 256), &TWO[..1]), (0, 0, 300, 256));
+        assert_eq!(fit_on_monitors((3000, 400, 300, 256), &TWO[..1]), (2260, 400, 300, 256));
+        // Below the second monitor, which is shorter than the first: it goes to the one it is under.
+        assert_eq!(fit_on_monitors((3000, 1200, 300, 256), &TWO), (3000, 824, 300, 256));
+        // Only a sliver of the header left, or the header above the top: not reachable.
+        assert_eq!(fit_on_monitors((4460, 200, 300, 256), &TWO), (4180, 200, 300, 256));
+        assert_eq!(fit_on_monitors((500, -40, 300, 256), &TWO), (500, 0, 300, 256));
+    }
+
+    #[test]
+    fn a_window_bigger_than_its_monitor_is_shrunk_to_it() {
+        assert_eq!(fit_on_monitors((-100, -100, 3000, 2000), &TWO[..1]), (0, 0, 2560, 1440));
+    }
+
+    #[test]
+    fn without_monitors_the_window_is_left_alone() {
+        assert_eq!(fit_on_monitors((-32000, -32000, 300, 256), &[]), (-32000, -32000, 300, 256));
     }
 }

@@ -1430,14 +1430,22 @@ impl Controller {
         overlay.set_see_through(desktop::wayland());
     }
 
-    /// Kept out of the task bar on Windows (the tray icon stands for the meter there).
+    /// What needs the overlay's winit window, which `show` has made only at the event loop's next turn: kept out of
+    /// the task bar on Windows (the tray icon stands for the meter there), and brought onto a monitor where it can be
+    /// reached when its saved position is on none (a monitor unplugged, a resolution lowered).
     fn after_overlay_shown(&self) {
-        #[cfg(windows)]
-        if let Some(overlay) = &self.overlay {
-            use slint::winit_030::WinitWindowAccessor;
-            use slint::winit_030::winit::platform::windows::WindowExtWindows;
-            overlay.window().with_winit_window(|winit| winit.set_skip_taskbar(true));
-        }
+        let Some(overlay) = &self.overlay else { return };
+        let weak = overlay.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(100), move || {
+            let Some(overlay) = weak.upgrade() else { return };
+            #[cfg(windows)]
+            {
+                use slint::winit_030::WinitWindowAccessor;
+                use slint::winit_030::winit::platform::windows::WindowExtWindows;
+                overlay.window().with_winit_window(|winit| winit.set_skip_taskbar(true));
+            }
+            desktop::keep_on_screen(overlay.window());
+        });
     }
 
     fn overlay_drag(&mut self) {
@@ -1479,9 +1487,13 @@ impl Controller {
     /// Where the overlay is and whether it shows, for the next start. Wayland tells an app nothing of its windows'
     /// positions, so none is kept there.
     fn save_overlay(&self, visible: bool) {
+        use slint::winit_030::WinitWindowAccessor;
+        // Minimized (Show desktop), Windows parks the window at -32000, -32000: its last position on the screen stays.
+        let minimized = |overlay: &OverlayWindow| overlay.window().with_winit_window(|winit| winit.is_minimized() == Some(true)).unwrap_or(false);
         if let Some(overlay) = &self.overlay
             && overlay.window().is_visible()
             && desktop::can_pin()
+            && !minimized(overlay)
         {
             let position = overlay.window().position();
             self.overlay_position.set(Some((position.x, position.y)));
@@ -1535,9 +1547,12 @@ impl Controller {
         use slint::winit_030::WinitWindowAccessor;
         crate::updater::check_soon();
         self.with_app(|app| {
-            // Hidden in the tray, it comes back first.
+            // Hidden in the tray, it comes back first. Hidden while minimized, it would come back where Windows parks
+            // minimized windows (-32000, -32000: Slint keeps a hidden window's last position for the next show), and a
+            // monitor unplugged meanwhile leaves none under it either: once it is on the screen, it is brought onto one.
             let _ = app.show();
             app.window().set_minimized(false);
+            desktop::keep_on_screen_soon(app);
             // Wayland gives focus only with an activation token, which a second start does not have: the window then asks
             // for attention instead (urgent in the task bar / compositor).
             app.window().with_winit_window(|winit| {

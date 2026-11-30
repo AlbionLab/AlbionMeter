@@ -91,6 +91,8 @@ component SidePanel inherits Panel {
 
 component SideStack inherits VerticalLayout {
     spacing: 14px;
+    // Panels keep their own height at the top: beside a taller catalog the column used to stretch the first one.
+    alignment: start;
     SidePanel {
         title: T.s("Import game data");
         VerticalLayout {
@@ -141,7 +143,8 @@ component SideStack inherits VerticalLayout {
             padding-right: 16px;
             padding-top: 4px;
             padding-bottom: 14px;
-            SideNote { text: CatalogState.storage; font-family: Theme.mono; }
+            // A path has no spaces to break at: it wraps anywhere instead of running out of the panel.
+            SideNote { text: CatalogState.storage; font-family: Theme.mono; wrap: char-wrap; }
         }
     }
 }
@@ -241,9 +244,9 @@ component CatalogPanel inherits Panel {
 export component GameView inherits VerticalLayout {
     private property <bool> columns: self.width > 1240px;
     spacing: 14px;
+    // The catalog takes the width the side column leaves, up to the window's edge.
     if columns: HorizontalLayout {
         spacing: 14px;
-        alignment: start;
         CatalogPanel { horizontal-stretch: 1; }
         SideStack { width: 320px; }
     }

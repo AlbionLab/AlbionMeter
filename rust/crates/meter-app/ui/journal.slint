@@ -328,8 +328,10 @@ component RunSidebar inherits Panel {
             rows := VerticalLayout {
                 width: list.visible-width;
                 padding: 8px;
-                // A gutter for the scroll bar, which the style draws over the content: it no longer covers the cards.
-                padding-right: 18px;
+                // A gutter for the scroll bar, which the style draws over the content, only while the list scrolls: with
+                // a few runs it left an empty strip on the right.
+                // (estimated from the run count: the list's own height would depend on this padding).
+                padding-right: JournalState.runs.length * 107px + 16px > list.visible-height ? 18px : 8px;
                 spacing: 6px;
                 alignment: start;
                 for run in JournalState.runs: RunEntry { run: run; }

@@ -254,7 +254,18 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
         let weak = Rc::downgrade(&controller);
-        app.window().on_winit_window_event(move |_, event| {
+        app.window().on_winit_window_event(move |window, event| {
+            // Moving to a monitor with another scale (Windows), the window keeps its look, so its pixel size follows the
+            // scale; a window taller than the new monitor then sat mostly on the old one, which sent the scale back and
+            // forth while it was dragged. It is kept inside the monitor it moves to.
+            if let WindowEvent::ScaleFactorChanged { scale_factor, inner_size_writer } = event {
+                let old = window.size();
+                let ratio = *scale_factor / f64::from(window.scale_factor());
+                let wanted = (f64::from(old.width) * ratio, f64::from(old.height) * ratio);
+                if let Some(fitted) = window.with_winit_window(|winit| winit.current_monitor()).flatten().map(|monitor| fit(wanted, monitor.size())) {
+                    let _ = inner_size_writer.clone().request_inner_size(fitted);
+                }
+            }
             if matches!(event, WindowEvent::Resized(_))
                 && let Some(controller) = weak.upgrade()
                 && let Ok(controller) = controller.try_borrow()
@@ -271,6 +282,24 @@ fn main() -> Result<(), slint::PlatformError> {
     // The mobs the player chose to ignore go to the meter before any capture counts.
     if real {
         controller.borrow_mut().restore_ignored_mobs(desktop::ignored_mobs());
+    }
+    // A size saved on a bigger monitor (or at another scale) is brought inside the monitor the window opens on.
+    if real {
+        let weak = app.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(200), move || {
+            use slint::winit_030::WinitWindowAccessor;
+            let Some(app) = weak.upgrade() else { return };
+            let window = app.window();
+            if window.is_maximized() {
+                return;
+            }
+            let size = window.size();
+            if let Some(fitted) = window.with_winit_window(|winit| winit.current_monitor()).flatten().map(|monitor| fit((f64::from(size.width), f64::from(size.height)), monitor.size()))
+                && (fitted.width != size.width || fitted.height != size.height)
+            {
+                window.set_size(slint::PhysicalSize::new(fitted.width, fitted.height));
+            }
+        });
     }
     // The saved "keep on top" applies once the window exists (the winit window is created when the app shows it).
     if real && desktop::can_pin() && desktop::pinned() {
@@ -303,4 +332,25 @@ fn main() -> Result<(), slint::PlatformError> {
 fn item_ids(config: &meter_runtime::Config) -> journal::ItemIds {
     let catalog = config.assets.as_ref().and_then(|assets| meter_core::CombatSourceCatalog::load(assets.join("combat.json")));
     Rc::new(move |index| catalog.as_ref().and_then(|catalog| catalog.find_item(index)).map(|item| std::sync::Arc::from(item.id.as_str())))
+}
+
+/// A window size in physical pixels kept inside a monitor: at most 95 % of its width and 90 % of its height (room for
+/// the task bar), never smaller than it was asked to be otherwise.
+fn fit(wanted: (f64, f64), monitor: slint::winit_030::winit::dpi::PhysicalSize<u32>) -> slint::winit_030::winit::dpi::PhysicalSize<u32> {
+    let width = wanted.0.min(f64::from(monitor.width) * 0.95).max(1.0);
+    let height = wanted.1.min(f64::from(monitor.height) * 0.90).max(1.0);
+    slint::winit_030::winit::dpi::PhysicalSize::new(width.round() as u32, height.round() as u32)
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use slint::winit_030::winit::dpi::PhysicalSize;
+
+    #[test]
+    fn a_window_is_kept_inside_its_monitor() {
+        // 1256 × 1374 logical at 150 % on a 2560 × 1440 monitor: as tall as the monitor and more.
+        assert_eq!(super::fit((1884.0, 2061.0), PhysicalSize::new(2560, 1440)), PhysicalSize::new(1884, 1296));
+        assert_eq!(super::fit((1280.0, 820.0), PhysicalSize::new(1920, 1080)), PhysicalSize::new(1280, 820));
+        assert_eq!(super::fit((4000.0, 3000.0), PhysicalSize::new(1920, 1080)), PhysicalSize::new(1824, 972));
+    }
 }

@@ -2981,7 +2981,7 @@ dependencies = [
 
 [[package]]
 name = "meter-app"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "arboard",
  "i-slint-backend-testing",
@@ -3002,7 +3002,7 @@ dependencies = [
 
 [[package]]
 name = "meter-capture"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "crossbeam-channel",
  "libc",
@@ -3015,7 +3015,7 @@ dependencies = [
 
 [[package]]
 name = "meter-core"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "bumpalo",
  "cbc",
@@ -3032,7 +3032,7 @@ dependencies = [
 
 [[package]]
 name = "meter-lab"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "futures-util",
  "gethostname",
@@ -3051,7 +3051,7 @@ dependencies = [
 
 [[package]]
 name = "meter-runtime"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "crossbeam-channel",
  "libc",
@@ -3069,7 +3069,7 @@ dependencies = [
 
 [[package]]
 name = "meter-store"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "meter-core",
  "rusqlite",

@@ -121,6 +121,7 @@ fn fall_back(renderer: &str, error: &slint::PlatformError) -> ! {
 fn main() -> Result<(), slint::PlatformError> {
     // Velopack's install/update hooks run before anything else (they may end the process).
     updater::hooks();
+    desktop::fix_scale();
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some("--render-ranking") {
         let (input, output) = (args.next().unwrap_or_default(), args.next().unwrap_or_default());

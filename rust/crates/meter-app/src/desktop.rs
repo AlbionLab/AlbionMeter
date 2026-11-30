@@ -93,11 +93,12 @@ pub fn save_background_hint_shown() {
     save_settings(&[("backgroundHintShown", true.into())]);
 }
 
-/// The floating overlay: whether it was open, where (physical pixels, unset until it was moved) and whether it is
-/// locked in place.
+/// The floating overlay: whether it was open, where and how big (physical pixels, unset until it was moved or resized)
+/// and whether it is locked in place.
 pub struct Overlay {
     pub visible: bool,
     pub position: Option<(i32, i32)>,
+    pub size: Option<(u32, u32)>,
     pub pinned: bool,
 }
 
@@ -105,7 +106,8 @@ pub fn overlay() -> Overlay {
     let saved = setting("overlay").and_then(|value| value.as_object().cloned()).unwrap_or_default();
     let flag = |key: &str| saved.get(key).and_then(|value| value.as_bool()).unwrap_or(false);
     let number = |key: &str| saved.get(key).and_then(|value| value.as_i64()).map(|value| value as i32);
-    Overlay { visible: flag("visible"), position: number("x").zip(number("y")), pinned: flag("pinned") }
+    let size = number("width").zip(number("height")).filter(|(width, height)| *width > 0 && *height > 0).map(|(width, height)| (width as u32, height as u32));
+    Overlay { visible: flag("visible"), position: number("x").zip(number("y")), size, pinned: flag("pinned") }
 }
 
 pub fn save_overlay(overlay: &Overlay) {
@@ -113,10 +115,39 @@ pub fn save_overlay(overlay: &Overlay) {
     if let Some((x, y)) = overlay.position {
         value.extend([("x".into(), x.into()), ("y".into(), y.into())]);
     }
+    if let Some((width, height)) = overlay.size {
+        value.extend([("width".into(), width.into()), ("height".into(), height.into())]);
+    }
     save_settings(&[("overlay", value.into())]);
 }
 
 /// Wayland gives an app no way to keep its window above others (the compositor decides), so the option is not offered.
+/// Windows: the whole meter keeps one scale, the main monitor's at start, on every monitor. Following each monitor's
+/// scale made the windows change size whenever they crossed to another one (and the overlay, sized by Slint in logical
+/// pixels, grew past what it drew). Must run before any window or thread exists; `SLINT_SCALE_FACTOR` set by hand wins.
+pub fn fix_scale() {
+    #[cfg(windows)]
+    {
+        if std::env::var_os("SLINT_SCALE_FACTOR").is_some() {
+            return;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn SetProcessDpiAwarenessContext(value: isize) -> i32;
+            fn GetDpiForSystem() -> u32;
+        }
+        // Per monitor v2 (what winit asks for too), so the DPI read is the real one rather than 96.
+        let dpi = unsafe {
+            SetProcessDpiAwarenessContext(-4);
+            GetDpiForSystem()
+        };
+        if dpi > 0 {
+            // SAFETY: called first thing in main, before any other thread exists.
+            unsafe { std::env::set_var("SLINT_SCALE_FACTOR", (dpi as f32 / 96.0).to_string()) };
+        }
+    }
+}
+
 /// Moving to a monitor with another scale (Windows), a window keeps its size in pixels and the scale it had: growing with
 /// the scale, the meter became taller than the new monitor and sat mostly on the old one, which sent the scale back and
 /// forth while it was dragged, and both windows kept trying to change size. Elsewhere the scale is followed as usual.

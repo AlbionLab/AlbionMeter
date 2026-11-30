@@ -51,6 +51,20 @@ component OverlayRow {
     }
 }
 
+// The edges of the overlay: dragging one resizes it (only while it is not locked in place).
+component OverlayEdges {
+    callback resize(string);
+    in property <length> grip: 5px;
+    n := TouchArea { x: grip; y: 0; width: parent.width - 2 * grip; height: grip; mouse-cursor: ns-resize; pointer-event(event) => { if event.kind == PointerEventKind.down && event.button == PointerEventButton.left { root.resize("n"); } } }
+    s := TouchArea { x: grip; y: parent.height - grip; width: parent.width - 2 * grip; height: grip; mouse-cursor: ns-resize; pointer-event(event) => { if event.kind == PointerEventKind.down && event.button == PointerEventButton.left { root.resize("s"); } } }
+    w := TouchArea { x: 0; y: grip; width: grip; height: parent.height - 2 * grip; mouse-cursor: ew-resize; pointer-event(event) => { if event.kind == PointerEventKind.down && event.button == PointerEventButton.left { root.resize("w"); } } }
+    e := TouchArea { x: parent.width - grip; y: grip; width: grip; height: parent.height - 2 * grip; mouse-cursor: ew-resize; pointer-event(event) => { if event.kind == PointerEventKind.down && event.button == PointerEventButton.left { root.resize("e"); } } }
+    TouchArea { x: 0; y: 0; width: 2 * grip; height: 2 * grip; mouse-cursor: nwse-resize; pointer-event(event) => { if event.kind == PointerEventKind.down && event.button == PointerEventButton.left { root.resize("nw"); } } }
+    TouchArea { x: parent.width - 2 * grip; y: 0; width: 2 * grip; height: 2 * grip; mouse-cursor: nesw-resize; pointer-event(event) => { if event.kind == PointerEventKind.down && event.button == PointerEventButton.left { root.resize("ne"); } } }
+    TouchArea { x: 0; y: parent.height - 2 * grip; width: 2 * grip; height: 2 * grip; mouse-cursor: nesw-resize; pointer-event(event) => { if event.kind == PointerEventKind.down && event.button == PointerEventButton.left { root.resize("sw"); } } }
+    TouchArea { x: parent.width - 2 * grip; y: parent.height - 2 * grip; width: 2 * grip; height: 2 * grip; mouse-cursor: nwse-resize; pointer-event(event) => { if event.kind == PointerEventKind.down && event.button == PointerEventButton.left { root.resize("se"); } } }
+}
+
 // The floating overlay: the current meter's first players in a small see-through window kept above the others (the
 // game). Pressing anywhere outside its buttons moves it unless it is pinned in place. Texts come translated from Rust
 // (this window has its own globals).
@@ -73,6 +87,7 @@ export component OverlayWindow inherits Window {
     callback toggle-pin();
     callback copy();
     callback close-overlay();
+    callback resize(string);
     title: "Albion Meter";
     icon: @image-url("../assets/icon.png");
     no-frame: true;
@@ -80,8 +95,11 @@ export component OverlayWindow inherits Window {
     background: see-through ? transparent : #0b0d13;
     default-font-family: font;
     default-font-size: 12px;
-    width: 300px;
-    height: box.preferred-height;
+    // Resized from its edges while not locked; it opens with room for eight players and the list scrolls past that.
+    min-width: 220px;
+    min-height: 92px;
+    preferred-width: 300px;
+    preferred-height: 262px;
     Rectangle {
         border-radius: see-through ? 10px : 0px;
         border-width: 1px;
@@ -124,8 +142,26 @@ export component OverlayWindow inherits Window {
                 Path { width: 9px; height: 9px; viewbox-width: 10; viewbox-height: 10; commands: "M0 0l10 10M10 0L0 10"; stroke: close.ink; stroke-width: 1.2px; }
             }
         }
-        for row in bars: OverlayRow { bar: row; }
-        if bars.length == 0: Text { text: empty; color: Theme.muted; font-size: 11.5px; height: 30px; horizontal-alignment: center; vertical-alignment: center; }
-        if note != "": Text { text: note; color: Theme.muted; font-family: Theme.mono; font-size: 10px; overflow: elide; horizontal-alignment: right; }
+        if bars.length == 0: Text { text: empty; color: Theme.muted; font-size: 11.5px; vertical-stretch: 1; min-height: 30px; horizontal-alignment: center; vertical-alignment: center; }
+        if bars.length > 0: Rectangle {
+            vertical-stretch: 1;
+            min-height: 22px;
+            list := Flickable {
+                viewport-width: self.width;
+                viewport-height: bars.length * 25px - 3px;
+                for row[index] in bars: OverlayRow { x: 0; y: index * 25px; width: list.width - (list.viewport-height > list.height ? 6px : 0px); bar: row; }
+            }
+            // A thin bar showing where the list is, when it does not fit.
+            if list.viewport-height > list.height: Rectangle {
+                x: parent.width - 3px;
+                width: 3px;
+                height: max(16px, list.height * list.height / list.viewport-height);
+                y: (list.height - self.height) * (-list.viewport-y) / max(1px, list.viewport-height - list.height);
+                border-radius: 1.5px;
+                background: #ffffff33;
+            }
+        }
+        if note != "": Text { vertical-stretch: 0; text: note; color: Theme.muted; font-family: Theme.mono; font-size: 10px; overflow: elide; horizontal-alignment: right; }
     }
+    if !pinned: OverlayEdges { width: root.width; height: root.height; resize(side) => { root.resize(side); } }
 }

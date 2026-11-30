@@ -42,6 +42,22 @@ impl ClickGuard {
 
 /// The compositor keeps the button release of an interactive move or resize, so Slint would go on treating the bar (or
 /// edge) as pressed and send every later press to it: the pointer is let go here.
+/// The edge of a frameless window a press on `side` (n, s, e, w, ne, nw, se, sw) resizes from.
+fn resize_direction(side: &str) -> Option<slint::winit_030::winit::window::ResizeDirection> {
+    use slint::winit_030::winit::window::ResizeDirection;
+    Some(match side {
+        "n" => ResizeDirection::North,
+        "s" => ResizeDirection::South,
+        "e" => ResizeDirection::East,
+        "w" => ResizeDirection::West,
+        "ne" => ResizeDirection::NorthEast,
+        "nw" => ResizeDirection::NorthWest,
+        "se" => ResizeDirection::SouthEast,
+        "sw" => ResizeDirection::SouthWest,
+        _ => return None,
+    })
+}
+
 fn release_grab<C: ComponentHandle + 'static>(component: &C) {
     // After the press is handled (Slint takes the grab when the handler returns), and outside the window so nothing
     // under the pointer takes the release for a click.
@@ -220,6 +236,7 @@ pub struct Controller {
     overlay_bars: Rc<VecModel<BarRow>>,
     overlay_pinned: bool,
     overlay_position: Cell<Option<(i32, i32)>>,
+    overlay_size: Cell<Option<(u32, u32)>>,
     overlay_copied: slint::Timer,
     /// The icon in the notification area; without one (no tray host), closing the window quits.
     pub tray: Option<Tray>,
@@ -287,6 +304,7 @@ impl Controller {
             overlay_bars: Rc::new(VecModel::default()),
             overlay_pinned: false,
             overlay_position: Cell::new(None),
+            overlay_size: Cell::new(None),
             overlay_copied: slint::Timer::default(),
             tray: None,
             tray_available: false,
@@ -1185,7 +1203,6 @@ impl Controller {
         #[cfg(test)]
         self.window_actions.push(action.to_owned());
         use slint::winit_030::WinitWindowAccessor;
-        use slint::winit_030::winit::window::ResizeDirection;
         let Some(app) = self.app.upgrade() else { return };
         let window = app.window();
         match action {
@@ -1205,17 +1222,7 @@ impl Controller {
                 release_grab(&app);
             }
             _ => {
-                let direction = match action.strip_prefix("resize-") {
-                    Some("n") => ResizeDirection::North,
-                    Some("s") => ResizeDirection::South,
-                    Some("e") => ResizeDirection::East,
-                    Some("w") => ResizeDirection::West,
-                    Some("ne") => ResizeDirection::NorthEast,
-                    Some("nw") => ResizeDirection::NorthWest,
-                    Some("se") => ResizeDirection::SouthEast,
-                    Some("sw") => ResizeDirection::SouthWest,
-                    _ => return,
-                };
+                let Some(direction) = action.strip_prefix("resize-").and_then(resize_direction) else { return };
                 window.with_winit_window(|winit| winit.drag_resize_window(direction));
                 release_grab(&app);
             }
@@ -1256,6 +1263,7 @@ impl Controller {
         let saved = desktop::overlay();
         self.overlay_pinned = saved.pinned;
         self.overlay_position.set(saved.position);
+        self.overlay_size.set(saved.size);
         self.render_background();
         if saved.visible {
             self.show_overlay(true);
@@ -1374,6 +1382,9 @@ impl Controller {
             if let Some((x, y)) = self.overlay_position.get() {
                 overlay.window().set_position(slint::PhysicalPosition::new(x, y));
             }
+            if let Some((width, height)) = self.overlay_size.get() {
+                overlay.window().set_size(slint::PhysicalSize::new(width, height));
+            }
             // Filled before it shows, so it opens at its full height.
             self.fill_overlay(overlay);
             let _ = overlay.show();
@@ -1407,6 +1418,12 @@ impl Controller {
             this.save_overlay(true);
         }));
         overlay.on_copy(callback(Controller::overlay_copy));
+        let this = self.this.clone();
+        overlay.on_resize(move |side| {
+            if let Some(this) = this.upgrade() {
+                this.borrow_mut().overlay_resize(&side);
+            }
+        });
         overlay.on_close_overlay(callback(|this| this.show_overlay(false)));
         overlay.set_bars(model(&self.overlay_bars));
         overlay.set_font(desktop::fonts().0.into());
@@ -1429,6 +1446,16 @@ impl Controller {
         #[cfg(test)]
         self.window_actions.push("overlay-drag".into());
         overlay.window().with_winit_window(|winit| winit.drag_window());
+        release_grab(overlay);
+    }
+
+    fn overlay_resize(&mut self, side: &str) {
+        use slint::winit_030::WinitWindowAccessor;
+        let Some(overlay) = &self.overlay else { return };
+        let Some(direction) = resize_direction(side) else { return };
+        #[cfg(test)]
+        self.window_actions.push(format!("overlay-resize-{side}"));
+        overlay.window().with_winit_window(|winit| winit.drag_resize_window(direction));
         release_grab(overlay);
     }
 
@@ -1459,8 +1486,12 @@ impl Controller {
             let position = overlay.window().position();
             self.overlay_position.set(Some((position.x, position.y)));
         }
+        if let Some(overlay) = self.overlay.as_ref().filter(|overlay| overlay.window().is_visible()) {
+            let size = overlay.window().size();
+            self.overlay_size.set(Some((size.width, size.height)));
+        }
         if self.persist {
-            desktop::save_overlay(&desktop::Overlay { visible, position: self.overlay_position.get(), pinned: self.overlay_pinned });
+            desktop::save_overlay(&desktop::Overlay { visible, position: self.overlay_position.get(), size: self.overlay_size.get(), pinned: self.overlay_pinned });
         }
     }
 
@@ -1473,7 +1504,7 @@ impl Controller {
 
     fn fill_overlay(&self, overlay: &OverlayWindow) {
         let language = self.language();
-        sync(&self.overlay_bars, self.bars.iter().take(10));
+        sync(&self.overlay_bars, self.bars.iter());
         let (clock, note) = self.with_meter(|meter| (meter.get_clock(), meter.get_total_note()));
         let metric = t(language, if self.metric == Metric::Healing { "Healing" } else { "Damage" });
         overlay.set_heading(format!("{} · {}", metric.to_uppercase(), clock).into());

@@ -95,11 +95,12 @@ export component OverlayWindow inherits Window {
     background: see-through ? transparent : #0b0d13;
     default-font-family: font;
     default-font-size: 12px;
-    // Resized from its edges while not locked; it opens with room for eight players and the list scrolls past that.
+    // Resized from its edges while not locked: never smaller than six players (6 + 22 + 3 header, 6 × 25 − 3 rows,
+    // 3 + 13 note, 8 bottom), opening with room for eight; the list scrolls past what fits.
     min-width: 220px;
-    min-height: 92px;
+    min-height: 206px;
     preferred-width: 300px;
-    preferred-height: 262px;
+    preferred-height: 256px;
     Rectangle {
         border-radius: see-through ? 10px : 0px;
         border-width: 1px;

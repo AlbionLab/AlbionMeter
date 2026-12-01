@@ -405,6 +405,12 @@ impl CapturedCombatObservation {
         Self { sources, ..Self::default() }
     }
 
+    /// The catalog of another game version, used from the next health update on: what was credited stays as it was,
+    /// since the record keeps item indexes and the catalog is only read when an effect is resolved.
+    pub fn set_sources(&mut self, sources: Option<Arc<CombatSourceCatalog>>) {
+        self.sources = sources;
+    }
+
     fn member_key(&mut self, id: Guid) -> Arc<str> {
         self.member_keys.entry(id).or_insert_with(|| id.to_string().into()).clone()
     }
@@ -1287,6 +1293,15 @@ impl CapturedCombatObservation {
                 self.count("incompleteHealthUpdate", 1);
                 continue;
             };
+            let spell = part(7).and_then(Element::integer).map(|i| i as i32);
+            // The game's own effects (entering an arena refills everyone's health) are nobody's damage or healing:
+            // not credited, not kept for a later identity, and no clock starts on them.
+            if let Some(spell) = spell
+                && self.sources.as_ref().is_some_and(|sources| sources.is_game_effect(spell))
+            {
+                self.count("gameEffect", 1);
+                continue;
+            }
             let target = integer(field(0));
             // Damage to a mob is noted by type; a type the player chose to ignore counts for no one (and starts no clock).
             if delta < 0.0
@@ -1313,7 +1328,7 @@ impl CapturedCombatObservation {
                 id: identity.event(index as u32),
                 time,
                 delta,
-                spell: part(7).and_then(Element::integer).map(|i| i as i32),
+                spell,
                 kind: part(5).and_then(Element::integer).map(|i| i as i32),
                 target_kind,
                 at: timestamp,

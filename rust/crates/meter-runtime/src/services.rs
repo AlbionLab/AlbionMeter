@@ -8,13 +8,15 @@ use crate::resolve;
 use crate::{Publisher, Shared};
 use meter_core::cs::{CsMap, Guid};
 use meter_core::dungeon::DungeonRunSnapshot;
+use meter_core::catalog::CombatSourceData;
 use meter_core::maps::{MapCatalog, MapCatalogData};
 use meter_core::observation::combat::{self as core_identity, KnownPlayer};
 use meter_core::observation::local::LocalCharacterSnapshot;
 use meter_core::observation::roster::PartyRosterSnapshot;
-use meter_core::CombatSnapshot;
+use meter_core::{CombatSnapshot, CombatSourceCatalog};
 use meter_lab::{AlbionLabService, LabContext, WeaponIconCache};
 use meter_store::{CaptureSettings, CharacterContextStore, EncounterStore, HistoryArchive};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -355,10 +357,10 @@ impl LabContext for Context {
         self.0.lab_view().character
     }
     fn item_id(&self, index: i32) -> Option<String> {
-        self.0.sources.find_item(index).map(|item| item.id.clone())
+        self.0.sources().find_item(index).map(|item| item.id.clone())
     }
     fn item_id_by_name(&self, name: &str) -> Option<String> {
-        self.0.sources.item_id_by_name(name)
+        self.0.sources().item_id_by_name(name)
     }
     fn weapon_family(&self, index: i32) -> Option<String> {
         self.0.maps().weapon_family(Some(index))
@@ -498,12 +500,10 @@ fn read_limited(path: &Path) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-pub(crate) fn import_catalog(config: &Config, folder: &Path) -> Result<MapCatalogData, String> {
-    let (world, game_data) = game_files(folder)?;
-    let world = read_limited(&world)?.ok_or(IMPORT_FAILED)?;
-    let items = read_limited(&game_data.join("items.bin"))?;
-    let localization = read_limited(&game_data.join("localization.bin"))?;
-    let root = game_data.ancestors().find(|path| path.file_name().is_some_and(|name| name == "Albion-Online_Data")).and_then(Path::parent).unwrap_or(&game_data);
+/// The game's version from `version.txt` at the game root above `Albion-Online_Data`
+/// ("albiononline-linux-full-1.32.050.348616"); "unknown" when the file is not there.
+fn game_version(game_data: &Path) -> Result<String, String> {
+    let root = game_data.ancestors().find(|path| path.file_name().is_some_and(|name| name == "Albion-Online_Data")).and_then(Path::parent).unwrap_or(game_data);
     let version = std::fs::metadata(root.join("version.txt"))
         .ok()
         .filter(|metadata| metadata.len() < 1000)
@@ -514,6 +514,101 @@ pub(crate) fn import_catalog(config: &Config, folder: &Path) -> Result<MapCatalo
     if version.chars().count() > 200 {
         return Err(IMPORT_FAILED.into());
     }
+    Ok(version)
+}
+
+/// The patch in a version string: "albiononline-linux-full-1.32.050.348616" → "1.32.050.348616". The platform word
+/// differs between the shipped (Linux-built) catalog and a Windows installation of the same patch.
+fn patch(version: &str) -> &str {
+    version.rsplit('-').next().unwrap_or(version)
+}
+
+/// Whether the installed game's catalogs should replace the active ones: a different patch, and a version actually
+/// read (an installation without version.txt cannot be compared, and is left to the manual import).
+pub(crate) fn needs_import(installed: &str, active: &str) -> bool {
+    installed != "unknown" && patch(installed) != patch(active)
+}
+
+/// `game-settings.json`: the GameData folder of the last successful import, looked at first at startup.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GameSettings {
+    #[serde(default)]
+    pub game_data: Option<PathBuf>,
+}
+
+const GAME_SETTINGS_FILE: &str = "game-settings.json";
+
+impl GameSettings {
+    pub fn load(storage: &Path) -> Self {
+        std::fs::read_to_string(storage.join(GAME_SETTINGS_FILE)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self, storage: &Path) -> std::io::Result<()> {
+        meter_store::paths::write_atomic(&storage.join(GAME_SETTINGS_FILE), &serde_json::to_vec(self)?)
+    }
+}
+
+/// `…/Albion-Online_Data/StreamingAssets/GameData` under an installation root, which holds the game in `game_x64`
+/// (the launcher, Steam), `game` (32-bit) or directly.
+fn game_data_in(root: &Path) -> Option<PathBuf> {
+    ["game_x64", "game", "."].iter().map(|layout| root.join(layout).join("Albion-Online_Data").join("StreamingAssets").join("GameData")).find(|game_data| game_data.join("cluster").join("world.bin").is_file())
+}
+
+/// Where the launcher and Steam install the game by default, on this platform.
+fn default_install_roots() -> Vec<PathBuf> {
+    let variable = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
+    let mut roots = Vec::new();
+    if cfg!(windows) {
+        for programs in [variable("ProgramFiles(x86)"), variable("ProgramFiles"), variable("LOCALAPPDATA")].into_iter().flatten() {
+            roots.push(programs.join("AlbionOnline"));
+            roots.push(programs.join("Albion Online"));
+            roots.push(programs.join("Steam").join("steamapps").join("common").join("Albion Online"));
+        }
+    } else {
+        roots.push(PathBuf::from("/opt/albion-online-launcher-bin/game_x64"));
+        roots.push(PathBuf::from("/opt/albion-online-launcher-bin"));
+        if let Some(home) = variable("HOME") {
+            for steam in [home.join(".local/share/Steam"), home.join(".steam/steam"), home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam")] {
+                roots.push(steam.join("steamapps").join("common").join("Albion Online"));
+            }
+        }
+    }
+    roots
+}
+
+/// The installed game's GameData folder: the one the last import read when it is still there, else the first default
+/// installation found.
+fn installed_game_data(storage: &Path) -> Option<PathBuf> {
+    let remembered = GameSettings::load(storage).game_data.filter(|game_data| game_data.join("cluster").join("world.bin").is_file());
+    remembered.or_else(|| default_install_roots().iter().find_map(|root| game_data_in(root)))
+}
+
+/// What an import of a game folder read: the maps (with mobs and item names) and, when its spell and item files were
+/// readable, the combat catalog.
+pub(crate) struct Imported {
+    pub maps: MapCatalogData,
+    pub sources: Option<CombatSourceData>,
+    pub game_data: PathBuf,
+}
+
+/// Reads items.bin, spells.bin (and localization.bin, transformations.bin) into the combat catalog and writes it to
+/// `<storage>/assets/combat.json`, where `Config::load_sources` prefers it to the shipped one from the next start.
+fn import_sources(config: &Config, game_data: &Path, localization: Option<&[u8]>, version: &str) -> Result<CombatSourceData, String> {
+    let items = read_limited(&game_data.join("items.bin"))?.ok_or(IMPORT_FAILED)?;
+    let spells = read_limited(&game_data.join("spells.bin"))?.ok_or(IMPORT_FAILED)?;
+    let transformations = read_limited(&game_data.join("transformations.bin"))?;
+    let data = meter_core::importer::import_combat(&items, &spells, localization, version, transformations.as_deref()).map_err(|error| error.to_string())?;
+    meter_store::paths::write_atomic(&config.combat_path(), &serde_json::to_vec(&data).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
+    Ok(data)
+}
+
+pub(crate) fn import_catalog(config: &Config, folder: &Path) -> Result<Imported, String> {
+    let (world, game_data) = game_files(folder)?;
+    let world = read_limited(&world)?.ok_or(IMPORT_FAILED)?;
+    let items = read_limited(&game_data.join("items.bin"))?;
+    let localization = read_limited(&game_data.join("localization.bin"))?;
+    let version = game_version(&game_data)?;
     let mut data = meter_core::importer::import_maps(&world, items.as_deref(), localization.as_deref(), &version, "browser-folder-selection/world.bin").map_err(|_| IMPORT_FAILED.to_owned())?;
     // The installed game's mobs, matching its patch; a folder without a readable mobs.bin keeps the shipped ones.
     data.mobs = read_limited(&game_data.join("mobs.bin"))
@@ -526,7 +621,11 @@ pub(crate) fn import_catalog(config: &Config, folder: &Path) -> Result<MapCatalo
     }
     let mut catalog = MapCatalog::default();
     catalog.save(config.maps_path(), data.clone()).map_err(|error| error.to_string())?;
-    Ok(data)
+    // The maps are the import the user asked for; a folder whose spells cannot be read keeps the combat catalog it had.
+    let sources = import_sources(config, &game_data, localization.as_deref(), &version)
+        .inspect_err(|error| eprintln!("game data: the combat catalog was not imported from {}: {error}", game_data.display()))
+        .ok();
+    Ok(Imported { maps: data, sources, game_data })
 }
 
 /// The services the router hands commands to.
@@ -554,17 +653,58 @@ impl Services {
         let this = self.clone();
         runtime.spawn_blocking(move || {
             match import_catalog(&this.config, &folder) {
-                Ok(data) => {
-                    let maps = Arc::new(MapCatalog::new(Some(data)));
-                    this.shared.set_maps(maps.clone());
-                    let _ = this.engine.send(Input::Catalog(maps.clone()));
-                    let counts = maps.data().map_or((0, 0), |data| (data.map_count, data.weapon_count));
-                    if let Some(catalog) = catalog(&maps) {
-                        (this.publish)(FeedEvent::Catalog(Arc::new(catalog)));
-                    }
-                    (this.publish)(FeedEvent::CatalogMessage(format!("imported:{}:{}", counts.0, counts.1)));
+                Ok(imported) => {
+                    let (maps, weapons) = (imported.maps.map_count, imported.maps.weapon_count);
+                    this.apply(imported);
+                    (this.publish)(FeedEvent::CatalogMessage(format!("imported:{maps}:{weapons}")));
                 }
                 Err(message) => (this.publish)(FeedEvent::CatalogMessage(message)),
+            }
+            this.importing.store(false, Ordering::Release);
+        });
+    }
+
+    /// Puts imported catalogs to use: the shared copies for the services, the engine's at its next input, the UI's
+    /// lists; and remembers the folder for the next start's check.
+    fn apply(&self, imported: Imported) {
+        let maps = Arc::new(MapCatalog::new(Some(imported.maps)));
+        self.shared.set_maps(maps.clone());
+        let _ = self.engine.send(Input::Catalog(maps.clone()));
+        if let Some(catalog) = catalog(&maps) {
+            (self.publish)(FeedEvent::Catalog(Arc::new(catalog)));
+        }
+        if let Some(data) = imported.sources {
+            let sources = Arc::new(CombatSourceCatalog::new(data));
+            self.shared.set_sources(sources.clone());
+            let _ = self.engine.send(Input::Sources(sources.clone()));
+            (self.publish)(FeedEvent::Sources(sources));
+        }
+        if let Err(error) = (GameSettings { game_data: Some(imported.game_data) }).save(&self.config.storage) {
+            eprintln!("game data: the game folder was not remembered: {error}");
+        }
+    }
+
+    /// At startup: when the installed game (the folder last imported, else a default installation) is another patch
+    /// than the active combat catalog, its catalogs are imported and applied as a manual import would, without asking.
+    /// Nothing found, or anything failing, leaves the current catalogs in place.
+    pub fn refresh_game_data(&self, runtime: &tokio::runtime::Handle) {
+        let this = self.clone();
+        runtime.spawn_blocking(move || {
+            let Some(game_data) = installed_game_data(&this.config.storage) else { return };
+            let installed = match game_version(&game_data) {
+                Ok(version) => version,
+                Err(error) => return eprintln!("game data: the version of {} was not read: {error}", game_data.display()),
+            };
+            if !needs_import(&installed, this.shared.sources().version()) {
+                return;
+            }
+            if this.importing.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            eprintln!("game data: importing {installed} from {} (the catalog is {})", game_data.display(), this.shared.sources().version());
+            match import_catalog(&this.config, &game_data) {
+                Ok(imported) => this.apply(imported),
+                Err(error) => eprintln!("game data: the import failed: {error}"),
             }
             this.importing.store(false, Ordering::Release);
         });
@@ -612,6 +752,47 @@ impl Services {
 
 #[cfg(test)]
 mod tests {
+    use super::{GameSettings, Path, default_install_roots, game_data_in, installed_game_data, needs_import};
+
+    #[test]
+    fn the_installed_game_is_imported_when_its_patch_differs_from_the_active_catalogs() {
+        assert!(needs_import("albiononline-linux-full-1.32.050.348616", "albiononline-linux-full-1.32.030.347801"));
+        assert!(needs_import("albiononline-linux-full-1.32.050.348616", "unknown"));
+        assert!(!needs_import("albiononline-linux-full-1.32.050.348616", "albiononline-linux-full-1.32.050.348616"));
+        // The same patch on Windows against the Linux-built shipped catalog: nothing to import.
+        assert!(!needs_import("albiononline-windows-full-1.32.050.348616", "albiononline-linux-full-1.32.050.348616"));
+        // No version.txt: nothing to compare with, the manual import stays the way.
+        assert!(!needs_import("unknown", "albiononline-linux-full-1.32.050.348616"));
+        assert!(!needs_import("unknown", "unknown"));
+    }
+
+    #[test]
+    fn game_data_is_found_under_the_launcher_steam_and_flat_layouts_and_the_remembered_folder_first() {
+        let directory = std::env::temp_dir().join(format!("meter-game-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let world = |root: &Path, layout: &str| {
+            let game_data = root.join(layout).join("Albion-Online_Data").join("StreamingAssets").join("GameData");
+            std::fs::create_dir_all(game_data.join("cluster")).unwrap();
+            std::fs::write(game_data.join("cluster").join("world.bin"), b"x").unwrap();
+            game_data
+        };
+        assert_eq!(game_data_in(&directory.join("none")), None);
+        let launcher = world(&directory.join("launcher"), "game_x64");
+        let steam = world(&directory.join("steam"), "game");
+        let flat = world(&directory.join("flat"), ".");
+        assert_eq!(game_data_in(&directory.join("launcher")), Some(launcher.clone()));
+        assert_eq!(game_data_in(&directory.join("steam")), Some(steam));
+        assert_eq!(game_data_in(&directory.join("flat")), Some(flat));
+        let storage = directory.join("storage");
+        GameSettings { game_data: Some(launcher.clone()) }.save(&storage).unwrap();
+        assert_eq!(GameSettings::load(&storage).game_data, Some(launcher.clone()));
+        assert_eq!(installed_game_data(&storage), Some(launcher));
+        // A remembered folder that is gone (the game was uninstalled or moved) is not an installation.
+        GameSettings { game_data: Some(directory.join("gone")) }.save(&storage).unwrap();
+        assert_eq!(installed_game_data(&storage), default_install_roots().iter().find_map(|root| game_data_in(root)));
+        assert_eq!(GameSettings::load(&directory.join("nowhere")), GameSettings::default());
+    }
+
     #[test]
     fn a_run_read_back_from_the_history_is_never_shown_running() {
         assert_eq!(super::ended("running"), "completed");

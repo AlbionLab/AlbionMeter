@@ -83,6 +83,10 @@ impl DungeonCombatObservation {
         self.combat.set_ignored_mobs(mobs);
     }
 
+    pub fn set_sources(&mut self, sources: Option<Arc<CombatSourceCatalog>>) {
+        self.combat.set_sources(sources);
+    }
+
     pub fn new(sources: Option<Arc<CombatSourceCatalog>>) -> Self {
         Self {
             combat: CapturedCombatObservation::new(sources),

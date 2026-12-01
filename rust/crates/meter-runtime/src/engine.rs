@@ -19,7 +19,7 @@ use meter_core::dungeon::DungeonRunSnapshot;
 use meter_core::maps::MapCatalog;
 use meter_core::observation::local::LocalCharacterSnapshot;
 use meter_core::cs::CsMap;
-use meter_core::{CaptureAnalysis, CombatEngine, RecordState};
+use meter_core::{CaptureAnalysis, CombatEngine, CombatSourceCatalog, RecordState};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,6 +50,9 @@ pub(crate) enum Input {
     Command(Command),
     Opened { generation: u64, result: Result<CaptureThread, CaptureError> },
     Catalog(Arc<MapCatalog>),
+    /// The combat catalog of a newer game: names resolve against it and the live analysis reads it from its next
+    /// health update on, mid-record.
+    Sources(Arc<CombatSourceCatalog>),
     /// Save everything, stop the capture, then answer.
     Shutdown(std::sync::mpsc::Sender<()>),
 }
@@ -231,7 +234,7 @@ impl Engine {
         saved_device: Option<String>,
     ) -> Self {
         Self {
-            names: Names::new(maps, shared.sources.clone()),
+            names: Names::new(maps, shared.sources()),
             config,
             shared,
             publish,
@@ -380,9 +383,18 @@ impl Engine {
             Input::Command(command) => self.command(command),
             Input::Opened { generation, result } => self.opened(generation, result),
             Input::Catalog(maps) => {
-                self.names = Names::new(maps, self.shared.sources.clone());
+                self.names = Names::new(maps, self.names.sources.clone());
                 // Another game version can number the mobs differently: the names are resolved again.
                 self.apply_ignored_mobs();
+                self.refresh();
+                self.publish_record(false);
+            }
+            Input::Sources(sources) => {
+                self.names = Names::new(self.names.maps.clone(), sources.clone());
+                // A replay keeps the catalog it was opened with: its capture was recorded under that game version.
+                if let Some(live) = &mut self.live {
+                    live.set_sources(Some(sources));
+                }
                 self.refresh();
                 self.publish_record(false);
             }
@@ -441,7 +453,7 @@ impl Engine {
     // ---- CaptureService -------------------------------------------------------------------------------------
 
     fn create_live_analysis(&self) -> CaptureAnalysis {
-        let mut analysis = CaptureAnalysis::new(Some(self.shared.sources.clone()), true);
+        let mut analysis = CaptureAnalysis::new(Some(self.names.sources.clone()), true);
         analysis.seed_characters(&self.seeds.characters);
         analysis.seed_skill_weapons(&self.seeds.skills);
         if let Some(character) = &self.seeds.character {
@@ -845,7 +857,7 @@ impl Engine {
                 Ok(())
             })
             .map_err(|error| error.to_string())?;
-        let mut analysis = CaptureAnalysis::new(Some(self.shared.sources.clone()), false);
+        let mut analysis = CaptureAnalysis::new(Some(self.names.sources.clone()), false);
         analysis.set_ignored_mobs(self.ignored_mob_types());
         self.replay = Some(Replay { analysis, frames: Some(frames), cancel, reader: Some(reader), reply: true });
         self.status = Status { state: "running", source: Source::Replay, library: Some(REPLAY_LIBRARY.into()), has_report: true, ..Status::idle() };

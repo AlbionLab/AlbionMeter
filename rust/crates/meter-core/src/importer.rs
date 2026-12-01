@@ -302,10 +302,11 @@ pub fn import_combat(items: &[u8], spells: &[u8], localization: Option<&[u8]>, v
             .filter_map(|e| attribute(e, "type"))
             .flat_map(|form| forms.get(form).cloned().unwrap_or_default());
         let effects = distinct(triggered.chain(transformed));
-        spell_definitions.push(CombatSpellDefinition { index, id: id.into(), effects: effects.clone() });
+        let neutral = attribute(spell, "neutraleffect") == Some("true");
+        spell_definitions.push(CombatSpellDefinition { neutral, ..CombatSpellDefinition::new(index, id, effects.clone()) });
         index += 1;
         if tag == "activespell" && child(spell, "channelingspell").is_some() {
-            spell_definitions.push(CombatSpellDefinition { index, id: id.into(), effects });
+            spell_definitions.push(CombatSpellDefinition { neutral, ..CombatSpellDefinition::new(index, id, effects) });
             index += 1;
         }
     }

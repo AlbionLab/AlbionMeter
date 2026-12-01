@@ -22,7 +22,7 @@ fn item(index: i32, id: &str, name: &str, slot: &str, tier: i32, enchantment: i3
 }
 
 fn spell(index: i32, id: &str, effects: &[&str]) -> CombatSpellDefinition {
-    CombatSpellDefinition { index, id: id.into(), effects: list(effects).unwrap() }
+    CombatSpellDefinition::new(index, id, list(effects).unwrap())
 }
 
 fn catalog(items: Vec<CombatItemDefinition>, spells: Vec<CombatSpellDefinition>) -> Arc<CombatSourceCatalog> {
@@ -637,4 +637,43 @@ fn protocol18_round_trips_the_fixture_encoder() {
     let decoded = decode(&meter_core::testkit::encode(&message));
     assert_eq!(decoded.status, "decodedMessage");
     assert_eq!(decoded.message.unwrap(), message);
+}
+
+#[test]
+fn a_health_update_from_a_game_effect_is_counted_for_no_one_and_starts_no_clock() {
+    let catalog = catalog(
+        vec![item(1, "T4_MAIN_HOLYSTAFF", "Holy Staff", "mainhand", 4, 0, EMPTY, Some(&["HOLY_FLASH"])), item(2, "T4_POTION_HEAL", "Healing Potion", "potion", 4, 0, EMPTY, Some(&["POTION_HEAL_P1"]))],
+        vec![
+            spell(0, "HOLY_FLASH", &[]),
+            CombatSpellDefinition { neutral: true, ..spell(1, "ARENA_ENTER", &[]) },
+            CombatSpellDefinition { neutral: true, ..spell(2, "POTION_HEAL_P1", &[]) },
+        ],
+    );
+    let one = new_id();
+    let roster = roster(&[(one, "One")], 1, true);
+    let mut combat = CapturedCombatObservation::new(Some(catalog.clone()));
+    combat.begin_session(Some(1), None);
+    let staff = [1i16, 0, 0, 0, 0, 0, 0, 0, 2, 0];
+    event_at(&mut combat, p![252 => 29, 0 => 10, 1 => "One", 7 => one, 40 => staff], 1_000, None, Some(&roster));
+    // Entering the arena refills everyone: the game's doing, credited to nobody, and the fight has not started.
+    event_at(&mut combat, p![252 => 6, 0 => 10, 6 => 10, 2 => 2200f32, 7 => 1i16], 2_000, None, Some(&roster));
+    let snapshot = combat.snapshot().unwrap();
+    assert_eq!((snapshot.total_healing, timeline_healing(&snapshot), diagnostic(&combat, "gameEffect")), (0.0, 0.0, Some(1)));
+    assert!(snapshot.item_contributions.as_ref().is_none_or(|items| items.is_empty()));
+    // Without a session under way, it does not start one either.
+    let mut idle = CapturedCombatObservation::new(Some(catalog.clone()));
+    event_at(&mut idle, p![252 => 29, 0 => 10, 1 => "One", 7 => one, 40 => staff], 1_000, None, Some(&roster));
+    event_at(&mut idle, p![252 => 6, 0 => 10, 6 => 10, 2 => 2200f32, 7 => 1i16], 2_000, None, Some(&roster));
+    assert!(idle.engine().is_none() && diagnostic(&idle, "gameEffect") == Some(1));
+    // An unidentified actor's game effect is dropped too, not kept for a later identity.
+    event_at(&mut combat, p![252 => 6, 0 => 20, 6 => 20, 2 => 2200f32, 7 => 1i16], 2_500, None, Some(&roster));
+    assert_eq!((diagnostic(&combat, "gameEffect"), diagnostic(&combat, "unresolvedActor")), (Some(2), None));
+    // A potion's neutral effect is the player's own item: counted as before, as is the staff's heal.
+    event_at(&mut combat, p![252 => 6, 0 => 10, 6 => 10, 2 => 100f32, 7 => 2i16], 3_000, None, Some(&roster));
+    event_at(&mut combat, p![252 => 6, 0 => 10, 6 => 10, 2 => 50f32, 7 => 0i16], 4_000, None, Some(&roster));
+    let snapshot = combat.snapshot().unwrap();
+    assert_eq!((snapshot.total_healing, member_healing(&snapshot, "One")), (150.0, 150.0));
+    let items = snapshot.item_contributions.as_ref().unwrap();
+    assert!(items.iter().any(|i| i.slot == "potion" && i.healing == 100.0) && items.iter().any(|i| i.slot == "mainhand" && i.healing == 50.0));
+    assert_eq!(diagnostic(&combat, "gameEffect"), Some(2));
 }

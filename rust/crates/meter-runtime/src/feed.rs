@@ -292,6 +292,8 @@ pub enum FeedEvent {
     LabError(String),
     Catalog(Arc<Catalog>),
     CatalogMessage(String),
+    /// The combat catalog in use (item ids by index, for the journal's icons): at startup, then after each import.
+    Sources(Arc<meter_core::CombatSourceCatalog>),
     StoragePath(String),
     Update(UpdateState),
     Dungeons(Arc<Vec<DungeonSummary>>),

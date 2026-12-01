@@ -8,6 +8,19 @@ use crate::CaptureFrame;
 use crate::cs::Guid;
 
 
+/// A game data file as the client ships it (gzip, then DES-CBC), for tests that import a made-up GameData folder.
+pub fn game_file(xml: &str) -> Vec<u8> {
+    use cbc::cipher::block_padding::Pkcs7;
+    use cbc::cipher::{BlockEncryptMut, KeyIvInit};
+    use std::io::Write;
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gzip.write_all(xml.as_bytes()).unwrap();
+    let compressed = gzip.finish().unwrap();
+    let key = [0x30, 0xEF, 0x72, 0x47, 0x42, 0xF2, 0x04, 0x32];
+    let iv = [0x0E, 0xA6, 0xDC, 0x89, 0xDB, 0xED, 0xDC, 0x4F];
+    cbc::Encryptor::<des::Des>::new(&key.into(), &iv.into()).encrypt_padded_vec_mut::<Pkcs7>(&compressed)
+}
+
 /// Builds a message: `msg(4, &[(252, 6.into()), (0, 30.into())])`.
 pub fn msg(kind: u8, parameters: Vec<(u8, Value<'static>)>) -> WireMessage<'static> {
     WireMessage::new(kind, 1, if kind == 3 { Some(0) } else { None }, parameters)

@@ -27,6 +27,9 @@ pub struct Config {
     pub lab_server: Option<String>,
     /// Run the AlbionLab publish loop (off in tests that must not touch the network).
     pub lab: bool,
+    /// Look for the installed game at startup and import its catalogs when it is another patch than the active
+    /// combat catalog (off in tests and tools, whose catalogs are the fixtures').
+    pub refresh_game_data: bool,
     /// The weapon icon render service; `None` is render.albiononline.com.
     pub icon_service: Option<String>,
     pub version: String,
@@ -66,6 +69,7 @@ impl Config {
             auto_start: flag("Capture:AutoStart"),
             lab_server: setting("AlbionLab:Url"),
             lab: true,
+            refresh_game_data: true,
             icon_service: None,
             version: version.to_owned(),
             capture: Arc::new(SystemCapture),
@@ -84,6 +88,7 @@ impl Config {
             auto_start: false,
             lab_server: None,
             lab: false,
+            refresh_game_data: false,
             icon_service: None,
             version: "0.0.0".into(),
             capture,
@@ -102,12 +107,21 @@ impl Config {
         self.storage.join("assets").join("maps.json")
     }
 
+    /// The combat catalog imported from the installed game, written over the shipped one.
+    pub(crate) fn combat_path(&self) -> PathBuf {
+        self.storage.join("assets").join("combat.json")
+    }
+
+    /// The combat catalog of the installed game when one was imported and still reads, else the shipped one. The
+    /// spell and item indexes in the packets are positions in the installed game's files, so a catalog of its patch
+    /// attributes correctly where the shipped one, of the patch the meter was built with, would not.
+    pub fn combat_catalog(&self) -> Option<CombatSourceCatalog> {
+        CombatSourceCatalog::load(self.combat_path()).or_else(|| CombatSourceCatalog::load(self.assets.as_ref()?.join("combat.json")))
+    }
+
     /// `CombatSourceCatalog.Load(assets/combat.json) ?? new(...)`.
     pub(crate) fn load_sources(&self) -> CombatSourceCatalog {
-        self.assets
-            .as_ref()
-            .and_then(|assets| CombatSourceCatalog::load(assets.join("combat.json")))
-            .unwrap_or_else(|| CombatSourceCatalog::new(CombatSourceData { version: "unknown".into(), items: vec![], spells: vec![] }))
+        self.combat_catalog().unwrap_or_else(|| CombatSourceCatalog::new(CombatSourceData { version: "unknown".into(), items: vec![], spells: vec![] }))
     }
 
     /// `MapCatalog`: the imported `maps.json` in the storage directory, else the shipped one.
@@ -153,4 +167,46 @@ fn shipped_assets() -> Option<PathBuf> {
         candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/game-data"));
     }
     candidates.into_iter().find(|directory| has(directory))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::SystemCapture;
+
+    fn catalog_json(version: &str) -> String {
+        format!(r#"{{"version":"{version}","items":[],"spells":[]}}"#)
+    }
+
+    fn config(name: &str) -> Config {
+        let directory = std::env::temp_dir().join(format!("meter-config-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let assets = directory.join("shipped");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(assets.join("combat.json"), catalog_json("shipped-1.32.030")).unwrap();
+        let mut config = Config::new(directory.join("storage"), Arc::new(SystemCapture));
+        config.assets = Some(assets);
+        config
+    }
+
+    #[test]
+    fn an_imported_combat_catalog_is_preferred_to_the_shipped_one() {
+        let config = config("imported");
+        assert_eq!(config.load_sources().version(), "shipped-1.32.030");
+        std::fs::create_dir_all(config.combat_path().parent().unwrap()).unwrap();
+        std::fs::write(config.combat_path(), catalog_json("installed-1.32.050")).unwrap();
+        assert_eq!(config.load_sources().version(), "installed-1.32.050");
+    }
+
+    #[test]
+    fn an_imported_combat_catalog_that_does_not_read_falls_back_to_the_shipped_one() {
+        let config = config("broken");
+        std::fs::create_dir_all(config.combat_path().parent().unwrap()).unwrap();
+        std::fs::write(config.combat_path(), "{\"version\":").unwrap();
+        assert_eq!(config.load_sources().version(), "shipped-1.32.030");
+        // Neither readable: the empty catalog the C# server started with.
+        let mut none = config.clone();
+        none.assets = None;
+        assert_eq!(none.load_sources().version(), "unknown");
+    }
 }

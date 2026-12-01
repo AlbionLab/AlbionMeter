@@ -588,6 +588,12 @@ impl Controller {
                 self.render_all();
                 self.journal.render();
             }
+            FeedEvent::Sources(sources) => {
+                // The journal's item icons are looked up by item index in the catalog the engine attributes with,
+                // so they follow the installed game after an import.
+                self.journal.item_ids = Rc::new(move |index| sources.find_item(index).map(|item| Arc::from(item.id.as_str())));
+                self.journal.render();
+            }
             FeedEvent::RecentMobs(mobs) => {
                 // Only the "Hit recently" rows change, and only a shown list needs drawing: the whole catalog is not
                 // filtered again for every hit.

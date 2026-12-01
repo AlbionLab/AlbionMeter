@@ -43,7 +43,8 @@ pub(crate) struct LabView {
 
 /// The few things more than one thread reads. None of it is meter state: the engine publishes copies here.
 pub(crate) struct Shared {
-    pub sources: Arc<CombatSourceCatalog>,
+    /// The combat catalog; an import of a newer game replaces it whole, the engine then switches at its next input.
+    sources: RwLock<Arc<CombatSourceCatalog>>,
     maps: RwLock<Arc<MapCatalog>>,
     icon_ids: RwLock<HashSet<String>>,
     pub lab: Mutex<LabView>,
@@ -63,7 +64,7 @@ impl Shared {
         empty.mode = "unavailable".into();
         empty.party_id = None;
         Self {
-            sources,
+            sources: RwLock::new(sources),
             icon_ids: RwLock::new(weapon_ids(&maps)),
             maps: RwLock::new(maps),
             lab: Mutex::new(LabView { record: Arc::new(empty), dungeons: Arc::default(), character: None, updated: None }),
@@ -83,8 +84,16 @@ impl Shared {
         *self.maps.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = maps;
     }
 
+    pub fn sources(&self) -> Arc<CombatSourceCatalog> {
+        self.sources.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
+    pub fn set_sources(&self, sources: Arc<CombatSourceCatalog>) {
+        *self.sources.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = sources;
+    }
+
     pub fn names(&self) -> resolve::Names {
-        resolve::Names::new(self.maps(), self.sources.clone())
+        resolve::Names::new(self.maps(), self.sources())
     }
 
     pub fn lab_view(&self) -> LabView {
@@ -93,7 +102,7 @@ impl Shared {
 
     /// `WeaponIconCache`'s check: only items and weapons of the game data are ever requested.
     fn known_icon(&self, id: &str) -> bool {
-        self.sources.contains_item(id) || self.icon_ids.read().unwrap_or_else(|poisoned| poisoned.into_inner()).contains(id)
+        self.sources().contains_item(id) || self.icon_ids.read().unwrap_or_else(|poisoned| poisoned.into_inner()).contains(id)
     }
 }
 
@@ -183,6 +192,7 @@ impl Runtime {
         if let Some(catalog) = services::catalog(&shared.maps()) {
             publish(FeedEvent::Catalog(Arc::new(catalog)));
         }
+        publish(FeedEvent::Sources(shared.sources()));
         let (store_jobs, store_receiver) = tokio::sync::mpsc::unbounded_channel();
         let store_task = tokio.spawn(services::store_loop(config.clone(), shared.clone(), publish.clone(), store, context, store_receiver));
         let lab = meter_lab::AlbionLabService::new(&config.storage, config.lab_server.as_deref(), Arc::new(services::Context(shared.clone())));
@@ -210,6 +220,11 @@ impl Runtime {
         let services = Services { config: config.clone(), shared: shared.clone(), publish: publish.clone(), engine: engine_inputs.clone(), lab: lab.clone(), icons, importing: Arc::default() };
         let io = tokio.handle().clone();
         services.devices(&io);
+        // The installed game may have been patched since the catalogs were read; the check and any import run on
+        // tokio's blocking threads, so the capture starts without waiting for them.
+        if config.refresh_game_data {
+            services.refresh_game_data(&io);
+        }
         let _ = store_jobs.send(StoreJob::Dungeons(vec![]));
         let cancel = meter_lab::CancellationToken::new();
         let status_task = tokio.spawn(services::lab_status_loop(lab.clone(), shared.clone(), publish.clone(), cancel.clone()));

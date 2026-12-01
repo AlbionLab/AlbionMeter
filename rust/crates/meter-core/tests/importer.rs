@@ -140,3 +140,53 @@ fn equipment_names_are_read_in_portuguese_with_and_without_their_tier() {
     // No Portuguese name, and items that are not equipment, are left out.
     assert!(!names.contains_key("Expert's Great Fire Staff") && !names.contains_key("Rune"));
 }
+
+#[test]
+fn neutral_effects_no_item_reaches_are_the_games_own_and_item_buffs_stay_the_players() {
+    let items = encrypt(concat!(
+        "<items>",
+        "<consumableitem uniquename='T4_POTION_HEAL' slottype='potion' tier='4' consumespell='POTION_HEAL_P1'/>",
+        "<consumableitem uniquename='T4_MEAL_SOUP' slottype='food' tier='4' consumespell='FOOD_BUFF_DMG_P1'/>",
+        "<weapon uniquename='T4_MAIN_HOLYSTAFF' slottype='mainhand' tier='4'><craftingspelllist><craftspell uniquename='HOLY_FLASH'/></craftingspelllist></weapon>",
+        "</items>"
+    ));
+    let spells = encrypt(concat!(
+        "<spells>",
+        "<activespell uniquename='ARENA_ENTER' uitype='buff' neutraleffect='true'><directattributechange attribute='health' change='1' changetype='relativemax'/></activespell>",
+        "<activespell uniquename='HELLGATE_DAMAGE_HIT' neutraleffect='true'/>",
+        "<activespell uniquename='POTION_HEAL_P1' neutraleffect='true'/>",
+        "<activespell uniquename='FOOD_BUFF_DMG_P1' neutraleffect='true'/>",
+        "<activespell uniquename='HOLY_FLASH'><spelleffect effect='HOLY_HEALINGSICKNESS_EFFECT'/></activespell>",
+        "<activespell uniquename='HOLY_HEALINGSICKNESS_EFFECT' neutraleffect='true'/>",
+        "<activespell uniquename='MOB_BITE'/>",
+        "</spells>"
+    ));
+    let data = import_combat(&items, &spells, None, "test", None).unwrap();
+    let neutral: Vec<&str> = data.spells.iter().filter(|s| s.neutral).map(|s| s.id.as_str()).collect();
+    assert_eq!(neutral, ["ARENA_ENTER", "HELLGATE_DAMAGE_HIT", "POTION_HEAL_P1", "FOOD_BUFF_DMG_P1", "HOLY_HEALINGSICKNESS_EFFECT"]);
+    // The flag is only written when set, so a combat.json from before it (and the C#-recorded fixtures) still reads.
+    let json = serde_json::to_string(&data).unwrap();
+    assert_eq!(json.matches("\"neutral\":true").count(), 5);
+    assert!(!json.contains("\"neutral\":false"));
+    let reread: meter_core::catalog::CombatSourceData = serde_json::from_str(&json.replace(",\"neutral\":true", "")).unwrap();
+    assert!(reread.spells.iter().all(|s| !s.neutral));
+    let sources = CombatSourceCatalog::new(data);
+    let index = |id: &str| reread.spells.iter().find(|s| s.id == id).unwrap().index;
+    assert!(sources.is_game_effect(index("ARENA_ENTER")) && sources.is_game_effect(index("HELLGATE_DAMAGE_HIT")));
+    // A potion's or food's own effect, and the sickness a holy staff's heal applies, are produced by items.
+    assert!(!sources.is_game_effect(index("POTION_HEAL_P1")) && !sources.is_game_effect(index("FOOD_BUFF_DMG_P1")) && !sources.is_game_effect(index("HOLY_HEALINGSICKNESS_EFFECT")));
+    // Not neutral: a mob's bite is damage like any other, whoever is credited with it.
+    assert!(!sources.is_game_effect(index("MOB_BITE")) && !sources.is_game_effect(999));
+    assert_eq!(sources.version(), "test");
+}
+
+#[test]
+fn the_shipped_combat_json_marks_arena_enter_as_a_game_effect_and_keeps_potions_and_food() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/game-data/combat.json");
+    let data: meter_core::catalog::CombatSourceData = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let index = |id: &str| data.spells.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("{id} in combat.json")).index;
+    let (arena, hellgate, potion, food, sickness) = (index("ARENA_ENTER"), index("HELLGATE_DAMAGE_HIT"), index("POTION_HEAL_P5"), index("FOOD_BUFF_DMG_P5"), index("HOLY_HEALINGSICKNESS_EFFECT"));
+    let sources = CombatSourceCatalog::new(data);
+    assert!(sources.is_game_effect(arena) && sources.is_game_effect(hellgate));
+    assert!(!sources.is_game_effect(potion) && !sources.is_game_effect(food) && !sources.is_game_effect(sickness));
+}

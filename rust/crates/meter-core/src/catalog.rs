@@ -33,6 +33,16 @@ pub struct CombatSpellDefinition {
     pub index: i32,
     pub id: String,
     pub effects: Vec<String>,
+    /// The game's `neutraleffect="true"`: an effect that is neither a buff nor a debuff of anyone's. Left out of the
+    /// file when false, so a combat.json written before the flag (and the C#-recorded fixtures) still reads.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub neutral: bool,
+}
+
+impl CombatSpellDefinition {
+    pub fn new(index: i32, id: &str, effects: Vec<String>) -> Self {
+        Self { index, id: id.into(), effects, neutral: false }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -73,15 +83,25 @@ struct Item {
 
 /// Spell and item names are interned, so effect lookups hash integers instead of strings.
 pub struct CombatSourceCatalog {
+    version: String,
     items: FxHashMap<i32, Item>,
     order: Vec<i32>,
     spells: FxHashMap<i32, Name>,
+    /// The spells the game itself applies (entering an arena, a hellgate's zone damage): neutral effects no item's
+    /// skills reach. Their health updates are not anyone's damage or healing.
+    game_effects: FxHashSet<i32>,
     item_ids: FxHashSet<String>,
     descendants: FxHashMap<Name, FxHashSet<Name>>,
     family_by_effect: Mutex<FxHashMap<i32, Option<ItemAttribution>>>,
     producers: Mutex<FxHashMap<Name, Arc<FxHashMap<i32, bool>>>>,
     representatives: FxHashMap<String, i32>,
     ids_by_name: Mutex<Option<FxHashMap<String, String>>>,
+}
+
+impl std::fmt::Debug for CombatSourceCatalog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CombatSourceCatalog").field("version", &self.version).field("items", &self.items.len()).field("spells", &self.spells.len()).finish()
+    }
 }
 
 const TIER_WORDS: [&str; 8] = ["Beginner's ", "Novice's ", "Journeyman's ", "Adept's ", "Expert's ", "Master's ", "Grandmaster's ", "Elder's "];
@@ -122,9 +142,13 @@ impl CombatSourceCatalog {
         let mut by_name: FxHashMap<Name, Vec<Name>> = FxHashMap::default();
         let mut first_order = Vec::new();
         let mut spells = FxHashMap::default();
+        let mut neutral: FxHashSet<Name> = FxHashSet::default();
         for spell in &data.spells {
             let id = intern(&spell.id);
             spells.insert(spell.index, id);
+            if spell.neutral {
+                neutral.insert(id);
+            }
             if let Entry::Vacant(entry) = by_name.entry(id) {
                 entry.insert(spell.effects.iter().map(|effect| intern(effect)).collect());
                 first_order.push(id);
@@ -163,11 +187,27 @@ impl CombatSourceCatalog {
             let slot = crate::cs::intern(&definition.slot);
             items.insert(definition.index, Item { definition, slot, family, spells, passives });
         }
+        // Neutral effects that an item can produce (food, potions, the healing sickness a holy staff applies) stay
+        // the player's; what no item reaches is the game's own.
+        let mut game_effects = FxHashSet::default();
+        if !neutral.is_empty() {
+            let mut reached: FxHashSet<Name> = FxHashSet::default();
+            for item in items.values() {
+                for &skill in item.spells.iter().flatten().chain(item.passives.iter().flatten()) {
+                    if let Some(set) = descendants.get(&skill) {
+                        reached.extend(set.iter().copied());
+                    }
+                }
+            }
+            game_effects = spells.iter().filter(|(_, name)| neutral.contains(name) && !reached.contains(name)).map(|(&index, _)| index).collect();
+        }
         Self {
+            version: data.version,
             item_ids,
             items,
             order,
             spells,
+            game_effects,
             descendants,
             family_by_effect: Mutex::new(FxHashMap::default()),
             producers: Mutex::new(FxHashMap::default()),
@@ -181,8 +221,19 @@ impl CombatSourceCatalog {
         Some(Self::new(serde_json::from_str(&text).ok()?))
     }
 
+    /// The game version the data was read from (`version.txt`, "albiononline-linux-full-1.32.050.348616").
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
     pub fn find_item(&self, index: i32) -> Option<&CombatItemDefinition> {
         self.items.get(&index).map(|item| &item.definition)
+    }
+
+    /// Whether a spell is the game's own effect (ARENA_ENTER refilling everyone's health, a hellgate's zone damage):
+    /// marked neutral by the game data and reached by no item's active or passive skills.
+    pub fn is_game_effect(&self, spell_index: i32) -> bool {
+        self.game_effects.contains(&spell_index)
     }
 
     fn produces_name(&self, skill: Name, effect: Name) -> bool {

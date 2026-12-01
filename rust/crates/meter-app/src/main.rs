@@ -333,9 +333,10 @@ fn main() -> Result<(), slint::PlatformError> {
     Ok(())
 }
 
-/// The item ids of the item indexes, from the shipped combat.json (for item icons in the journal).
+/// The item ids of the item indexes, from the combat catalog the meter starts with (the installed game's import, else
+/// the shipped combat.json), for item icons in the journal; the feed's `Sources` event replaces it after an import.
 fn item_ids(config: &meter_runtime::Config) -> journal::ItemIds {
-    let catalog = config.assets.as_ref().and_then(|assets| meter_core::CombatSourceCatalog::load(assets.join("combat.json")));
+    let catalog = config.combat_catalog();
     Rc::new(move |index| catalog.as_ref().and_then(|catalog| catalog.find_item(index)).map(|item| std::sync::Arc::from(item.id.as_str())))
 }
 

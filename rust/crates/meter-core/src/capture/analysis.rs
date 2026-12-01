@@ -312,6 +312,13 @@ impl CaptureAnalysis {
         self.character.restore(character);
     }
 
+    /// Swaps the combat catalog under a running analysis (the installed game was patched): the effects from here on
+    /// resolve against the new one, the record and the runs in progress keep going.
+    pub fn set_sources(&mut self, sources: Option<Arc<CombatSourceCatalog>>) {
+        self.combat.set_sources(sources.clone());
+        self.dungeons.set_sources(sources);
+    }
+
     /// Leaves the damage taken by these mob types (mobs.bin indices) out of the record and the dungeon runs.
     pub fn set_ignored_mobs(&mut self, mobs: std::collections::HashSet<i32>) {
         self.dungeons.set_ignored_mobs(mobs.clone());

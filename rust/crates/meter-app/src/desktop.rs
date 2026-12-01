@@ -456,8 +456,11 @@ fn can_capture(executable: &Path) -> bool {
 }
 
 /// The executable that gets the capability. An AppImage runs from a read-only mount, so, like desktop/main.js does with
-/// the capture service, the meter (and its `assets`) is copied to `<settings>/server/<version>` once and runs from
-/// there; any other install is granted in place.
+/// the capture service, the meter (and its `assets`) is copied to `<settings>/server/<version>/usr/bin` once and runs
+/// from there; any other install is granted in place. The copy keeps the AppImage's `usr/bin` layout with Velopack's
+/// `UpdateNix` and `sq.version` beside it: Velopack only takes a meter for installed (and so updates it, replacing the
+/// AppImage `$APPIMAGE` names) when it runs from a `usr/bin` folder that has them, and without them the copy never
+/// updated.
 fn permitted_executable() -> Option<PathBuf> {
     let executable = std::env::current_exe().ok()?;
     if std::env::var_os("APPIMAGE").is_none() {
@@ -465,14 +468,20 @@ fn permitted_executable() -> Option<PathBuf> {
     }
     let root = config_dir()?.join("server");
     let version = env!("CARGO_PKG_VERSION");
-    let folder = root.join(version);
+    let folder = root.join(version).join("usr").join("bin");
     let copy = folder.join(executable.file_name()?);
-    if !copy.exists() {
-        let _ = std::fs::remove_dir_all(&folder);
+    let source = executable.parent()?;
+    if !copy.exists() || !folder.join("UpdateNix").exists() {
+        let _ = std::fs::remove_dir_all(root.join(version));
         std::fs::create_dir_all(&folder).ok()?;
         std::fs::copy(&executable, &copy).ok()?;
-        if let Some(assets) = executable.parent().map(|parent| parent.join("assets")).filter(|assets| assets.is_dir()) {
-            copy_tree(&assets, &folder.join("assets"));
+        for name in ["UpdateNix", "sq.version"] {
+            if source.join(name).is_file() {
+                let _ = std::fs::copy(source.join(name), folder.join(name));
+            }
+        }
+        if source.join("assets").is_dir() {
+            copy_tree(&source.join("assets"), &folder.join("assets"));
         }
     }
     // Older versions' copies go.

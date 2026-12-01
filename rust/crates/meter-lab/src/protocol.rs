@@ -29,7 +29,10 @@ pub struct PlayerInfo {
     pub color: String,
 }
 
-/// One source of damage and healing: a player total ("p"), a player's weapon ("w") or one item and kind ("i").
+/// One source of damage and healing: a player total ("p"), a player's weapon ("w"), one item and kind ("i") or one
+/// ability of an item ("a": the item's `x`, `s`, `k` and `o` again, with the spell's unique name in `u`, its English
+/// name in `n` and Portuguese one in `m`, and `d` for its ticks over time). Ability keys are only sent to a site that
+/// lists "abilities" among its features: an older site refuses a key type it does not know.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SourceKey {
     pub t: String,
@@ -46,7 +49,14 @@ pub struct SourceKey {
     pub u: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub o: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub m: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub d: Option<bool>,
 }
+
+/// The protocol extensions this meter can send, each only to a site whose session answer lists it.
+pub const FEATURE_ABILITIES: &str = "abilities";
 
 /// An entry of a second: [key index, damage, healing].
 pub type Entry = [f64; 3];

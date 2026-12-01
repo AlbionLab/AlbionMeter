@@ -1,6 +1,6 @@
 //! Parity with the C# SessionCompactor and SuggestTitle: the fixtures are the C# outputs for the same inputs.
 
-use meter_lab::{suggest_title, SessionCompactor, SourceDungeon, SourceFloor, SourceItem, SourceMember, SourceSecond, SourceSnapshot, SourceWeapon};
+use meter_lab::{suggest_title, SessionCompactor, SourceAbility, SourceDungeon, SourceFloor, SourceItem, SourceMember, SourceSecond, SourceSnapshot, SourceWeapon};
 use meter_store::{json, DateTimeOffset};
 use serde_json::Value;
 
@@ -25,7 +25,26 @@ fn second(second: i32, damage: f64, healing: f64, sources: bool) -> SourceSecond
         weapon_healing: sources.then(|| amounts(&[("b:7108", healing), ("ghost:1", 3.4)])),
         item_damage: sources.then(|| amounts(&[("a:chest:4308", damage / 2.0), ("zz:x", 1.6)])),
         item_healing: None,
+        // The robe's ability and the ticks of its burn: sent only to a site that takes ability keys.
+        ability_damage: sources.then(|| amounts(&[("a:chest:4308:a:3302", damage / 4.0), ("a:chest:4308:a:3302:dot", damage / 4.0), ("a:chest:4308:a:gone", 2.0)])),
+        ability_healing: None,
     }
+}
+
+fn abilities() -> Vec<SourceAbility> {
+    let ability = |id: &str, over_time: bool| SourceAbility {
+        id: id.into(),
+        player_id: "a".into(),
+        slot: "chest".into(),
+        index: Some(4308),
+        kind: "ability".into(),
+        tier_observed: true,
+        spell: Some("FROSTBOMB_CASTSLOW".into()),
+        name: Some("Frost Bomb".into()),
+        name_pt: Some("Bomba Glacial".into()),
+        over_time,
+    };
+    vec![ability("a:chest:4308:a:3302", false), ability("a:chest:4308:a:3302:dot", true)]
 }
 
 fn record(started: DateTimeOffset, elapsed: f64, status: &str, members: &[SourceMember], timeline: Vec<SourceSecond>) -> SourceSnapshot {
@@ -50,6 +69,7 @@ fn record(started: DateTimeOffset, elapsed: f64, status: &str, members: &[Source
             tier_observed: true,
             unique_id: Some("T6_ARMOR_CLOTH_SET2".into()),
         }],
+        abilities: abilities(),
         timeline,
     }
 }
@@ -72,6 +92,7 @@ fn deltas_match_the_csharp_compactor() {
         members: vec![member("a", "Alpha 2", "active")],
         weapons: vec![],
         items: vec![],
+        abilities: vec![],
         timeline: vec![second(0, 7.0, 0.0, false)],
     };
     let dungeons = [SourceDungeon {
@@ -106,10 +127,34 @@ fn deltas_match_the_csharp_compactor() {
     }
 }
 
+/// Ability keys ("a") go only to a site that listed the feature: the C# fixture above, recorded before them, is what an
+/// older site still receives from the same records. With the feature, each ability is a key after its item's, naming the
+/// item again with the spell and its two names; an ability the snapshot no longer lists sends nothing.
+#[test]
+fn ability_keys_are_sent_only_to_a_site_that_takes_them() {
+    let t0 = DateTimeOffset::parse("2026-11-20T10:00:00.123+00:00").unwrap();
+    let party = [member("a", "Alpha", "active"), member("b", "Beta", "active")];
+    let mut compactor = SessionCompactor::with_abilities(true);
+    let delta = compactor.next("running", t0, Some("a"), &record(t0, 1.5, "running", &party, vec![second(0, 100.0, 20.0, true)]), &[], &[], None).unwrap();
+    let keys = delta.keys.unwrap();
+    let kinds: Vec<&str> = keys.values().map(|key| key.t.as_str()).collect();
+    assert_eq!(kinds, ["p", "p", "w", "w", "w", "i", "i", "a", "a"]);
+    let direct = &keys[&7];
+    assert_eq!((direct.t.as_str(), direct.p.as_str(), direct.x, direct.s.as_deref(), direct.k.as_deref(), direct.o), ("a", "a", Some(4308), Some("chest"), Some("ability"), Some(true)));
+    assert_eq!((direct.u.as_deref(), direct.n.as_deref(), direct.m.as_deref(), direct.d), (Some("FROSTBOMB_CASTSLOW"), Some("Frost Bomb"), Some("Bomba Glacial"), None));
+    assert_eq!(keys[&8].d, Some(true));
+    let text = meter_store::json::to_string(&keys[&7]).unwrap();
+    assert_eq!(text, r#"{"t":"a","p":"a","x":4308,"s":"chest","k":"ability","n":"Frost Bomb","u":"FROSTBOMB_CASTSLOW","o":true,"m":"Bomba Glacial"}"#);
+    let snaps = delta.snaps.unwrap();
+    let entries = &snaps["rec"].sec.as_ref().unwrap()[&0];
+    assert!(entries.contains(&[7.0, 25.0, 0.0]) && entries.contains(&[8.0, 25.0, 0.0]));
+    assert!(entries.iter().all(|entry| entry[0] != 9.0));
+}
+
 #[test]
 fn suggested_titles_match_the_csharp_ones() {
     let player = |id: &str, name: &str, family: &str| SourceMember { id: id.into(), name: name.into(), weapon: "Weapon".into(), family: family.into(), color: "#ffffff".into(), membership: "active".into(), weapon_id: None };
-    let record = |members: Vec<SourceMember>| SourceSnapshot { id: "r".into(), started_at: DateTimeOffset::default(), elapsed: 60.0, status: "running".into(), events: 1, members, weapons: vec![], items: vec![], timeline: vec![] };
+    let record = |members: Vec<SourceMember>| SourceSnapshot { id: "r".into(), started_at: DateTimeOffset::default(), elapsed: 60.0, status: "running".into(), events: 1, members, weapons: vec![], items: vec![], abilities: vec![], timeline: vec![] };
     let run = |name: &str, entrance: Option<&str>| SourceDungeon { id: name.into(), name: name.into(), started_at: DateTimeOffset::default(), status: "running".into(), entrance: entrance.map(Into::into), floors: vec![] };
     let party: Vec<SourceMember> = (1..=18).map(|index| player(&format!("p{index}"), &format!("Player{index}"), "Holy Staff")).collect();
     let titles = [

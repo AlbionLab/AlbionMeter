@@ -179,6 +179,8 @@ fn live_record(status: &str) -> CombatSnapshot {
         weapon_healing: None,
         item_damage: None,
         item_healing: None,
+        ability_damage: None,
+        ability_healing: None,
     };
     CombatSnapshot {
         id: "rec-1".into(),
@@ -222,6 +224,7 @@ fn live_record(status: &str) -> CombatSnapshot {
             healing: 0.0,
         }]),
         item_contributions: None,
+        ability_contributions: None,
     }
 }
 

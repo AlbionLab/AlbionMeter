@@ -39,6 +39,21 @@ pub struct SourceItem {
     pub unique_id: Option<String>,
 }
 
+/// One ability of an item contribution (`AbilityContribution` named against the catalog).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SourceAbility {
+    pub id: String,
+    pub player_id: String,
+    pub slot: String,
+    pub index: Option<i32>,
+    pub kind: String,
+    pub tier_observed: bool,
+    pub spell: Option<String>,
+    pub name: Option<String>,
+    pub name_pt: Option<String>,
+    pub over_time: bool,
+}
+
 /// Source id → amount, in the snapshot's order (it decides the order new keys are numbered in).
 pub type Amounts = Vec<(String, f64)>;
 
@@ -51,6 +66,8 @@ pub struct SourceSecond {
     pub weapon_healing: Option<Amounts>,
     pub item_damage: Option<Amounts>,
     pub item_healing: Option<Amounts>,
+    pub ability_damage: Option<Amounts>,
+    pub ability_healing: Option<Amounts>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,6 +80,7 @@ pub struct SourceSnapshot {
     pub members: Vec<SourceMember>,
     pub weapons: Vec<SourceWeapon>,
     pub items: Vec<SourceItem>,
+    pub abilities: Vec<SourceAbility>,
     pub timeline: Vec<SourceSecond>,
 }
 
@@ -99,6 +117,8 @@ pub struct SessionCompactor {
     places_sent: usize,
     seq: i64,
     reset: bool,
+    /// Whether the site takes ability keys (it listed the feature when the session was created).
+    abilities: bool,
 }
 
 impl Default for SessionCompactor {
@@ -117,6 +137,7 @@ impl Default for SessionCompactor {
             places_sent: 0,
             seq: 0,
             reset: true,
+            abilities: false,
         }
     }
 }
@@ -124,6 +145,11 @@ impl Default for SessionCompactor {
 impl SessionCompactor {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A compactor for a site that takes ability keys (see [`crate::protocol::FEATURE_ABILITIES`]).
+    pub fn with_abilities(abilities: bool) -> Self {
+        Self { abilities, ..Self::default() }
     }
 
     /// The next delta sends everything again (after a reconnect or a failed publish).
@@ -251,6 +277,7 @@ impl SessionCompactor {
     fn compact(&mut self, snap: &SourceSnapshot, full: bool) -> Option<Snap> {
         let weapons: HashMap<&str, &SourceWeapon> = snap.weapons.iter().map(|weapon| (weapon.id.as_str(), weapon)).collect();
         let items: HashMap<&str, &SourceItem> = snap.items.iter().map(|item| (item.id.as_str(), item)).collect();
+        let abilities: HashMap<&str, &SourceAbility> = snap.abilities.iter().map(|ability| (ability.id.as_str(), ability)).collect();
         let mut sent = self.seconds_sent.remove(&snap.id).unwrap_or_default();
         let mut seconds: Option<BTreeMap<i32, Vec<Entry>>> = None;
         let owner = |id: &str| id.split(':').next().unwrap_or_default().to_owned();
@@ -299,11 +326,33 @@ impl SessionCompactor {
                             n: Some(item.name.clone()),
                             u: item.unique_id.clone(),
                             o: Some(item.tier_observed),
+                            ..Default::default()
                         },
                         None => SourceKey { t: "i".into(), p: owner(id), n: Some("Unknown source".into()), ..Default::default() },
                     };
                     let (damage, heal) = if healing { (0.0, *value) } else { (*value, 0.0) };
                     add(self, format!("i|{id}"), &describe, damage, heal);
+                }
+            }
+            let send_abilities = self.abilities;
+            for (values, healing) in [(&point.ability_damage, false), (&point.ability_healing, true)].into_iter().filter(|_| send_abilities) {
+                for (id, value) in values.iter().flatten() {
+                    // An ability the snapshot no longer lists (a row taken back to zero) has nothing left to send.
+                    let Some(ability) = abilities.get(id.as_str()) else { continue };
+                    let describe = || SourceKey {
+                        t: "a".into(),
+                        p: ability.player_id.clone(),
+                        x: ability.index,
+                        s: Some(ability.slot.clone()),
+                        k: Some(ability.kind.clone()),
+                        n: ability.name.clone(),
+                        u: ability.spell.clone(),
+                        o: Some(ability.tier_observed),
+                        m: ability.name_pt.clone(),
+                        d: ability.over_time.then_some(true),
+                    };
+                    let (damage, heal) = if healing { (0.0, *value) } else { (*value, 0.0) };
+                    add(self, format!("a|{id}"), &describe, damage, heal);
                 }
             }
             let mut list: Vec<Entry> = entries.into_iter().filter(|entry| entry[1] > 0.0 || entry[2] > 0.0).collect();

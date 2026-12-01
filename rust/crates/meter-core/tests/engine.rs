@@ -420,6 +420,46 @@ fn unknown_weapon_contributions_are_never_relabeled_after_equipment_is_discovere
     equal(20.0, weapons.iter().find(|w| w.weapon_index == Some(9022)).unwrap().damage);
 }
 
+/// Each item row breaks down into the abilities that produced it: an ability's direct hits and its ticks over time are
+/// two rows, an auto attack is one, and the rows add up to the item's. The history JSON keeps the C# shape without them.
+#[test]
+fn item_contributions_break_down_by_ability_with_ticks_over_time_apart() {
+    let mut e = engine();
+    e.advance(5.0).unwrap();
+    let frost_bomb = |id: &str, amount: f64, over_time: bool| hit(id, "a", 1.0, amount).weapon(9022).source(9022, "mainhand", "ability").ability(3302, over_time);
+    e.add(&frost_bomb("hit", 100.0, false));
+    e.add(&frost_bomb("tick", 30.0, true));
+    e.add(&hit("bite", "a", 2.0, 20.0).weapon(9022).source(9022, "mainhand", "passive").ability(3400, true));
+    e.add(&hit("swing", "a", 2.0, 50.0).weapon(9022).source(9022, "mainhand", "autoAttack"));
+    e.add(&hit("mystery", "a", 3.0, 7.0).weapon(9022));
+    let snapshot = e.snapshot(true, "running");
+    let abilities = snapshot.ability_contributions.as_ref().unwrap();
+    let row = |id: &str| abilities.iter().find(|a| a.id == id).unwrap_or_else(|| panic!("{id} in {:?}", abilities.iter().map(|a| &a.id).collect::<Vec<_>>()));
+    let direct = row("a:mainhand:9022:ability:a:3302");
+    assert!(direct.item_id == "a:mainhand:9022:ability" && direct.spell_index == Some(3302) && !direct.over_time && direct.damage == 100.0 && direct.kind == "ability");
+    let ticks = row("a:mainhand:9022:ability:a:3302:dot");
+    assert!(ticks.over_time && ticks.damage == 30.0 && ticks.player_name == "Alpha" && ticks.spell.is_none());
+    assert!(row("a:mainhand:9022:passive:a:3400:dot").damage == 20.0 && row("a:mainhand:9022:autoAttack:a:none").damage == 50.0);
+    // No ability to name for a hit without a spell: the item row counts it, no ability row does.
+    assert!(abilities.len() == 4 && abilities.iter().all(|a| a.item_id != "a:unknown:unknown:unknown"));
+    let items = snapshot.item_contributions.as_ref().unwrap();
+    for item in items {
+        let parts: f64 = abilities.iter().filter(|a| a.item_id == item.id).map(|a| a.damage).sum();
+        equal(if item.item_index.is_some() { item.damage } else { 0.0 }, parts);
+    }
+    let point = &snapshot.timeline[1];
+    equal(130.0, point.ability_damage.as_ref().unwrap().values().sum());
+    assert!(point.ability_damage.as_ref().unwrap().get("a:mainhand:9022:ability:a:3302:dot") == Some(&30.0));
+    let json = serde_json::to_string(&snapshot).unwrap();
+    assert!(!json.contains("abilityDamage") && !json.contains("abilityContributions") && json.contains("itemDamage"));
+    // Taking a hit back to another source moves its ability row with it.
+    let counted = frost_bomb("tick", 30.0, true);
+    assert!(e.reattribute(&counted, &counted.clone().source(9023, "mainhand", "ability")));
+    let snapshot = e.snapshot(true, "running");
+    let abilities = snapshot.ability_contributions.unwrap();
+    assert!(abilities.iter().all(|a| a.id != "a:mainhand:9022:ability:a:3302:dot") && abilities.iter().any(|a| a.id == "a:mainhand:9023:ability:a:3302:dot" && a.damage == 30.0));
+}
+
 /// The incremental snapshot: an idle tick touches no rows, a late hit only its second, its member and its sources.
 #[test]
 fn deltas_carry_only_the_rows_changed_since_the_last_sequence() {
@@ -448,6 +488,8 @@ fn deltas_carry_only_the_rows_changed_since_the_last_sequence() {
     let moved = e.delta(tick.sequence, "running");
     assert_eq!(moved.changed.removed_contributions, ["a:unknown:unknown:unknown"]);
     assert_eq!(moved.changed.item_contributions, ["a:mainhand:9022:autoAttack"]);
+    // An auto attack is its item row's one ability; the unsourced hit it was had none to name.
+    assert_eq!(moved.changed.ability_contributions, ["a:mainhand:9022:autoAttack:a:none"]);
     assert!(moved.changed.members.is_empty() && moved.changed.seconds == [2]);
     // Points are shared with the engine until it writes them again.
     let shared = e.full_snapshot("running");

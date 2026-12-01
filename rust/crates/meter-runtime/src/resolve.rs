@@ -4,7 +4,7 @@
 use crate::feed;
 use meter_core::cs::Guid;
 use meter_core::dungeon::{DungeonLocation, DungeonRunSnapshot};
-use meter_core::engine::{ItemContribution, PlayerStats, TimelinePoint};
+use meter_core::engine::{AbilityContribution, ItemContribution, PlayerStats, TimelinePoint};
 use meter_core::maps::MapCatalog;
 use meter_core::{CaptureAnalysis, CombatSnapshot, CombatSourceCatalog};
 use serde_json::Value;
@@ -101,6 +101,16 @@ impl Names {
         if item.tier_observed { self.sources.item_name(item.item_index) } else { self.sources.family_name(item.item_index) }
     }
 
+    /// The spell's unique name and the game's display names, from the catalog; an auto attack has no spell to name.
+    fn name_ability(&self, ability: &mut AbilityContribution) {
+        let Some(index) = ability.spell_index else { return };
+        ability.spell = self.sources.spell_id(index).map(str::to_owned);
+        if let Some((name, name_pt)) = self.sources.spell_name(index) {
+            ability.name = Some(name.to_owned());
+            ability.name_pt = name_pt.map(str::to_owned);
+        }
+    }
+
     /// `ResolveLive`: the record as the UI, the history and AlbionLab see it.
     pub fn resolve_live(&self, context: &LiveContext, mut combat: CombatSnapshot) -> CombatSnapshot {
         combat.mode = context.mode.into();
@@ -115,6 +125,9 @@ impl Names {
         }
         for item in combat.item_contributions.iter_mut().flatten() {
             item.item = self.item_name(item);
+        }
+        for ability in combat.ability_contributions.iter_mut().flatten() {
+            self.name_ability(ability);
         }
         for weapon in combat.weapon_contributions.iter_mut().flatten() {
             weapon.weapon = self.maps.weapon_name(weapon.weapon_index);
@@ -147,6 +160,9 @@ impl Names {
         }
         for item in snapshot.item_contributions.iter_mut().flatten() {
             item.item = self.item_name(item);
+        }
+        for ability in snapshot.ability_contributions.iter_mut().flatten() {
+            self.name_ability(ability);
         }
     }
 

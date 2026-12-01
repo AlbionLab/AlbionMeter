@@ -11,7 +11,7 @@ mod testing;
 #[cfg(test)]
 mod tests;
 
-pub use compactor::{Amounts, SessionCompactor, SourceDungeon, SourceFloor, SourceItem, SourceMember, SourceSecond, SourceSnapshot, SourceWeapon};
+pub use compactor::{Amounts, SessionCompactor, SourceAbility, SourceDungeon, SourceFloor, SourceItem, SourceMember, SourceSecond, SourceSnapshot, SourceWeapon};
 pub use icons::{Icon, WeaponIconCache, RENDER_SERVICE};
 pub use service::{place, suggest_title, Account, AlbionLabService, LabContext, LabError, LabSession, LabStatus, Pairing, Settings};
 pub use tokio_util::sync::CancellationToken;

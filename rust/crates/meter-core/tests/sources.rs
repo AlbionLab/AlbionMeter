@@ -53,6 +53,81 @@ fn a_skill_several_item_families_share_is_never_assigned_to_one_of_them_without_
     assert_eq!(catalog.family_name(Some(1)), "Holy Staff · tier not observed");
 }
 
+/// Frost-staff artifacts share abilities the game data lists under only one of them. A player known to wield a
+/// Chillhowl who casts one is credited to the Chillhowl they hold, never to a tier-less "Arctic Staff" phantom, and the
+/// ability hangs under that weapon, named by the effect the Chillhowl's own skill list does not reach.
+#[test]
+fn a_weapon_exclusive_effect_is_credited_to_the_weapon_actually_worn_not_to_a_phantom_of_the_family_that_lists_it() {
+    let catalog = catalog(
+        vec![
+            item(1, "T4_MAIN_FROSTSTAFF_AVALON", "Arctic Staff", "mainhand", 4, 0, EMPTY, Some(&["FROSTBOMB_CASTSLOW"])),
+            item(2, "T7_MAIN_FROSTSTAFF_MORGANA", "Chillhowl", "mainhand", 7, 0, EMPTY, Some(&["CHILLHOWL_HOWL"])),
+        ],
+        vec![spell(0, "FROSTBOMB_CASTSLOW", &["FROSTBOMB_CASTSLOW_DAMAGE"]), spell(1, "FROSTBOMB_CASTSLOW_DAMAGE", &[]), spell(2, "CHILLHOWL_HOWL", &[])],
+    );
+    let one = new_id();
+    let roster = roster(&[(one, "One")], 1, true);
+    let mut combat = CapturedCombatObservation::new(Some(catalog));
+    combat.begin_session(Some(1), None);
+    let chillhowl = [2i16, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    event_at(&mut combat, p![252 => 29, 0 => 10, 1 => "One", 7 => one, 40 => chillhowl], 1_000, None, Some(&roster));
+    event_at(&mut combat, p![252 => 6, 0 => 99, 6 => 10, 2 => -120f32, 5 => 2i16, 7 => 1i16], 2_000, None, Some(&roster));
+    event_at(&mut combat, p![252 => 6, 0 => 99, 6 => 10, 2 => -40f32, 5 => 5i16, 7 => 1i16], 3_000, None, Some(&roster));
+    let snapshot = combat.snapshot().unwrap();
+    let items = snapshot.item_contributions.unwrap();
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert!(items[0].item_index == Some(2) && items[0].tier_observed && items[0].slot == "mainhand" && items[0].kind == "ability" && items[0].damage == 160.0);
+    assert_eq!(diagnostic(&combat, "sourceFromWornWeaponOverFamily"), Some(2));
+    let abilities = snapshot.ability_contributions.unwrap();
+    let mut rows: Vec<(Option<i32>, bool, f64)> = abilities.iter().map(|a| (a.spell_index, a.over_time, a.damage)).collect();
+    rows.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert!(abilities.iter().all(|a| a.item_id == items[0].id && a.item_index == Some(2)));
+    assert_eq!(rows, [(Some(1), false, 120.0), (Some(1), true, 40.0)]);
+}
+
+/// The ability behind an effect is the item's skill whose chain produces it, so children are what the player cast,
+/// not the game's internal effect ids; the effect itself stands in when the item lists it or when nothing settles it.
+#[test]
+fn an_effect_maps_to_the_root_ability_of_the_item_credited_with_it() {
+    let mut data = CombatSourceData {
+        version: "test".into(),
+        items: vec![
+            item(1, "T4_MAIN_CURSEDSTAFF", "Cursed Staff", "mainhand", 4, 0, Some(&["PASSIVE_CURSE"]), Some(&["CURSEDOT", "PASSIVE_CURSE", "CHANNEL"])),
+            item(2, "T4_MAIN_FIRESTAFF", "Fire Staff", "mainhand", 4, 0, EMPTY, Some(&["FIRE_Q1", "FIRE_Q2"])),
+        ],
+        spells: vec![
+            spell(0, "CURSEDOT", &["CURSEDOT_EFFECT"]),
+            spell(1, "CURSEDOT_EFFECT", &[]),
+            spell(2, "PASSIVE_CURSE", &["PASSIVE_CURSE_EFFECT"]),
+            spell(3, "PASSIVE_CURSE_EFFECT", &[]),
+            spell(4, "FIRE_Q1", &["BURN"]),
+            spell(5, "FIRE_Q2", &["BURN"]),
+            spell(6, "BURN", &[]),
+            spell(7, "CHANNEL", &["CHANNEL_TICK"]),
+            spell(8, "CHANNEL", &["CHANNEL_TICK"]),
+            spell(9, "CHANNEL_TICK", &[]),
+        ],
+    };
+    data.spells[0].name = Some("Vile Curse".into());
+    data.spells[0].name_pt = Some("Maldição Vil".into());
+    data.spells[1].name = Some("Vile Curse".into());
+    let catalog = CombatSourceCatalog::new(data);
+    // The effect of one skill: that skill; a skill the item lists: itself; a chain two chosen skills share: the chosen one.
+    assert_eq!(catalog.root_ability(1, Some(1), &[]), 0);
+    assert_eq!(catalog.root_ability(3, Some(1), &[]), 2);
+    assert_eq!(catalog.root_ability(0, Some(1), &[]), 0);
+    assert_eq!(catalog.root_ability(6, Some(2), &[]), 6);
+    assert_eq!(catalog.root_ability(6, Some(2), &[Some(5)]), 5);
+    assert_eq!(catalog.root_ability(6, Some(2), &[Some(4), Some(5)]), 6);
+    // A channelled spell's second index is reported under its first; a tick of it under that too.
+    assert!(catalog.root_ability(8, Some(1), &[]) == 7 && catalog.root_ability(9, Some(1), &[]) == 7);
+    // No item to ask: the chosen skill that produces the effect; unknown effects and items come back as they are.
+    assert!(catalog.root_ability(1, None, &[Some(0)]) == 0 && catalog.root_ability(1, None, &[]) == 1 && catalog.root_ability(1, Some(99), &[Some(0)]) == 0);
+    assert_eq!(catalog.root_ability(42, Some(1), &[]), 42);
+    assert_eq!(catalog.spell_name(0), Some(("Vile Curse", Some("Maldição Vil"))));
+    assert!(catalog.spell_name(1) == Some(("Vile Curse", None)) && catalog.spell_name(2).is_none() && catalog.spell_id(9) == Some("CHANNEL_TICK") && catalog.spell_id(42).is_none());
+}
+
 #[test]
 fn worn_items_game_skill_lists_place_effects_and_equipment_reported_later_corrects_earlier_effects_of_the_same_visit() {
     let catalog = catalog(

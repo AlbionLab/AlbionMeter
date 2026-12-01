@@ -84,6 +84,11 @@ pub struct CombatEvent {
     pub source_slot: &'static str,
     pub source_kind: &'static str,
     pub source_exact: bool,
+    /// The ability behind the hit (a spell index, canonical per [`crate::CombatSourceCatalog::root_ability`]); none
+    /// for an auto attack or a hit without a spell.
+    pub ability: Option<i32>,
+    /// A tick of an effect over time (the game's origin kind 5), told apart from the ability's direct hits.
+    pub over_time: bool,
 }
 
 impl CombatEvent {
@@ -100,6 +105,8 @@ impl CombatEvent {
             source_slot: "unknown",
             source_kind: "unknown",
             source_exact: true,
+            ability: None,
+            over_time: false,
         }
     }
     pub fn weapon(mut self, index: i32) -> Self {
@@ -110,6 +117,11 @@ impl CombatEvent {
         self.source_item_index = Some(index);
         self.source_slot = crate::cs::intern(slot);
         self.source_kind = crate::cs::intern(kind);
+        self
+    }
+    pub fn ability(mut self, index: i32, over_time: bool) -> Self {
+        self.ability = Some(index);
+        self.over_time = over_time;
         self
     }
 }
@@ -160,6 +172,32 @@ pub struct ItemContribution {
     pub healing: f64,
     pub kind: String,
     pub tier_observed: bool,
+}
+
+/// One ability of an item contribution: what an item's damage and healing came from, ability by ability. Kept in
+/// memory and sent to AlbionLab; left out of the saved history, whose JSON stays what the C# server wrote.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AbilityContribution {
+    pub id: String,
+    /// The [`ItemContribution`] this is part of.
+    pub item_id: String,
+    pub player_id: String,
+    pub player_name: String,
+    pub item_index: Option<i32>,
+    pub slot: String,
+    /// The item contribution's kind: autoAttack, passive or ability.
+    pub kind: String,
+    pub tier_observed: bool,
+    /// The spell's catalog index; none for an auto attack or a hit without a spell.
+    pub spell_index: Option<i32>,
+    /// Its unique name (`FROSTBITE`), and the game's display names, once resolved against the catalog.
+    pub spell: Option<String>,
+    pub name: Option<String>,
+    pub name_pt: Option<String>,
+    pub over_time: bool,
+    pub damage: f64,
+    pub healing: f64,
 }
 
 pub use crate::values::Values;
@@ -267,6 +305,11 @@ pub struct TimelinePoint {
     pub weapon_healing: Option<Values>,
     pub item_damage: Option<Values>,
     pub item_healing: Option<Values>,
+    /// By ability contribution id. Not written to the history: its JSON stays what the C# server wrote.
+    #[serde(skip)]
+    pub ability_damage: Option<Values>,
+    #[serde(skip)]
+    pub ability_healing: Option<Values>,
 }
 
 impl TimelinePoint {
@@ -279,6 +322,8 @@ impl TimelinePoint {
             weapon_healing: Some(Values::new()),
             item_damage: Some(Values::new()),
             item_healing: Some(Values::new()),
+            ability_damage: Some(Values::new()),
+            ability_healing: Some(Values::new()),
         }
     }
 }
@@ -303,6 +348,9 @@ pub struct CombatSnapshot {
     pub party_id: Option<String>,
     pub weapon_contributions: Option<Vec<WeaponContribution>>,
     pub item_contributions: Option<Vec<ItemContribution>>,
+    /// Not written to the history (see [`AbilityContribution`]).
+    #[serde(skip)]
+    pub ability_contributions: Option<Vec<AbilityContribution>>,
 }
 
 /// What changed in an encounter since a given [`CombatEngine::sequence`]; see the module docs.
@@ -328,6 +376,7 @@ pub struct CombatChanges {
     pub members: Vec<String>,
     pub weapon_contributions: Vec<String>,
     pub item_contributions: Vec<String>,
+    pub ability_contributions: Vec<String>,
     /// Contributions that dropped to zero and left the snapshot.
     pub removed_contributions: Vec<String>,
     pub seconds: Vec<i32>,
@@ -362,7 +411,13 @@ impl std::error::Error for EngineError {}
 struct ActorKeys {
     weapons: HashMap<Option<i32>, Arc<str>>,
     items: HashMap<(&'static str, Option<i32>, &'static str, bool), Arc<str>>,
+    /// By item key, ability and over-time flag; capped per actor (see [`MAXIMUM_ABILITIES`]).
+    abilities: HashMap<(Arc<str>, Option<i32>, bool), Arc<str>>,
 }
+
+/// Distinct ability rows one actor may have. A player's items have a few dozen abilities between them; past this (a
+/// catalog mismatch naming every effect its own ability) the item rows go on and only the ability rows stop growing.
+const MAXIMUM_ABILITIES: usize = 256;
 
 struct Recent {
     actor: Arc<str>,
@@ -380,6 +435,7 @@ pub struct CombatEngine {
     timeline: BTreeMap<i32, (Arc<TimelinePoint>, i64)>,
     weapons: CsMap<Arc<str>, WeaponContribution>,
     items: CsMap<Arc<str>, ItemContribution>,
+    abilities: CsMap<Arc<str>, AbilityContribution>,
     keys: HashMap<Arc<str>, ActorKeys>,
     /// The sequence at which each member and contribution row last changed, for [`CombatEngine::delta`].
     member_revisions: HashMap<String, i64>,
@@ -427,6 +483,7 @@ impl CombatEngine {
             timeline: BTreeMap::new(),
             weapons: CsMap::new(),
             items: CsMap::new(),
+            abilities: CsMap::new(),
             keys: HashMap::default(),
             member_revisions: HashMap::default(),
             contribution_revisions: HashMap::default(),
@@ -473,9 +530,9 @@ impl CombatEngine {
     #[doc(hidden)]
     pub fn debug_sizes(&self) -> String {
         format!(
-            "events={} runs={} bits={} others={} recent={} buckets={} weapons={} items={} keys={} member_rev={} contrib_rev={} removed={}",
+            "events={} runs={} bits={} others={} recent={} buckets={} weapons={} items={} abilities={} keys={} member_rev={} contrib_rev={} removed={}",
             self.event_ids.len, self.event_ids.runs.len(), self.event_ids.runs.values().map(|b| b.words.capacity()).sum::<usize>(), self.event_ids.others.len(),
-            self.recent.capacity(), self.timeline.len(), self.weapons.len(), self.items.len(), self.keys.len(), self.member_revisions.len(), self.contribution_revisions.len(), self.removed.len()
+            self.recent.capacity(), self.timeline.len(), self.weapons.len(), self.items.len(), self.abilities.len(), self.keys.len(), self.member_revisions.len(), self.contribution_revisions.len(), self.removed.len()
         )
     }
     /// Unique per engine instance, for callers that keep events of "this" record.
@@ -718,6 +775,9 @@ impl CombatEngine {
         for (key, _) in self.items.iter().filter(|(_, i)| i.player_id == player) {
             self.contribution_revisions.insert(key.clone(), sequence);
         }
+        for (key, _) in self.abilities.iter().filter(|(_, a)| a.player_id == player) {
+            self.contribution_revisions.insert(key.clone(), sequence);
+        }
     }
 
     /// Credit runs just before the sequence moves on, so its rows are stamped with the next sequence.
@@ -747,9 +807,10 @@ impl CombatEngine {
         }
     }
 
-    /// The weapon and item contribution keys of an event (`actor:weapon`, `actor:slot:item:kind[:family]`), built once
-    /// per distinct key and shared by every bucket after that.
-    fn contribution_keys(&mut self, event: &CombatEvent) -> (Arc<str>, Arc<str>) {
+    /// The weapon, item and ability contribution keys of an event (`actor:weapon`, `actor:slot:item:kind[:family]`,
+    /// `…:a:spell[:dot]`), built once per distinct key and shared by every bucket after that. The ability key is none
+    /// for a hit with no ability and no auto attack to name, and once the actor has [`MAXIMUM_ABILITIES`] of them.
+    fn contribution_keys(&mut self, event: &CombatEvent) -> (Arc<str>, Arc<str>, Option<Arc<str>>) {
         let keys = match self.keys.get_mut(&*event.actor_id) {
             Some(keys) => keys,
             None => self.keys.entry(event.actor_id.clone()).or_default(),
@@ -779,13 +840,24 @@ impl CombatEngine {
                 .into()
             })
             .clone();
-        (weapon, item)
+        let ability_key = (item.clone(), event.ability, event.over_time);
+        let ability = match keys.abilities.get(&ability_key) {
+            Some(key) => Some(key.clone()),
+            None if event.ability.is_none() && event.source_kind != "autoAttack" => None,
+            None if keys.abilities.len() < MAXIMUM_ABILITIES => {
+                let key: Arc<str> = format!("{item}:a:{}{}", event.ability.map_or_else(|| "none".to_owned(), |i| i.to_string()), if event.over_time { ":dot" } else { "" }).into();
+                keys.abilities.insert(ability_key, key.clone());
+                Some(key)
+            }
+            None => None,
+        };
+        (weapon, item, ability)
     }
 
     fn credit(&mut self, event: &CombatEvent, second: i32, sign: f64) {
         let amount = sign * event.amount;
         let damage = event.metric == CombatMetric::Damage;
-        let (weapon_key, item_key) = self.contribution_keys(event);
+        let (weapon_key, item_key, ability_key) = self.contribution_keys(event);
         if !self.weapons.contains_key(&*weapon_key) {
             let member = self.members.iter().find(|m| *m.id == *event.actor_id).unwrap();
             let name = event.weapon_name.clone().unwrap_or_else(|| match event.weapon_index {
@@ -843,14 +915,59 @@ impl CombatEngine {
             item.healing += amount;
         }
         let item_removed = item.damage + item.healing < 1e-6;
+        // A new ability row is named after its item row, as the item row is after the weapon's.
+        let new_ability = ability_key.as_ref().is_some_and(|key| !self.abilities.contains_key(&**key));
+        let item_owner = new_ability.then(|| (item.player_id.clone(), item.player_name.clone(), item.color.clone()));
         if item_removed {
             self.items.remove(&*item_key);
         }
         self.touch_contribution(&item_key, item_removed);
+        if let Some(ability_key) = &ability_key {
+            if let Some((player_id, player_name, _)) = item_owner {
+                self.abilities.insert(
+                    ability_key.clone(),
+                    AbilityContribution {
+                        id: ability_key.to_string(),
+                        item_id: item_key.to_string(),
+                        player_id,
+                        player_name,
+                        item_index: event.source_item_index,
+                        slot: event.source_slot.into(),
+                        kind: event.source_kind.into(),
+                        tier_observed: event.source_exact,
+                        spell_index: event.ability,
+                        spell: None,
+                        name: None,
+                        name_pt: None,
+                        over_time: event.over_time,
+                        damage: 0.0,
+                        healing: 0.0,
+                    },
+                );
+            }
+            let ability = self.abilities.get_mut(&**ability_key).unwrap();
+            if damage {
+                ability.damage += amount;
+            } else {
+                ability.healing += amount;
+            }
+            let ability_removed = ability.damage + ability.healing < 1e-6;
+            if ability_removed {
+                self.abilities.remove(&**ability_key);
+            }
+            self.touch_contribution(ability_key, ability_removed);
+        }
         let point = self.point_mut(second);
-        let (weapons, items) = if damage { (&mut point.weapon_damage, &mut point.item_damage) } else { (&mut point.weapon_healing, &mut point.item_healing) };
+        let (weapons, items, abilities) = if damage {
+            (&mut point.weapon_damage, &mut point.item_damage, &mut point.ability_damage)
+        } else {
+            (&mut point.weapon_healing, &mut point.item_healing, &mut point.ability_healing)
+        };
         shift(weapons.as_mut().unwrap(), &weapon_key, amount);
         shift(items.as_mut().unwrap(), &item_key, amount);
+        if let Some(ability_key) = &ability_key {
+            shift(abilities.get_or_insert_with(Values::new), ability_key, amount);
+        }
     }
 
     pub fn rolling_rate(&self, actor: &str, metric: CombatMetric, window: f64) -> f64 {
@@ -944,6 +1061,13 @@ impl CombatEngine {
                     .map(|(_, i)| ItemContribution { player_name: self.name_of(&i.player_id, &i.player_name).into(), ..i.clone() })
                     .collect(),
             ),
+            ability_contributions: Some(
+                self.abilities
+                    .iter()
+                    .filter(|(key, _)| contribution(key))
+                    .map(|(_, a)| AbilityContribution { player_name: self.name_of(&a.player_id, &a.player_name).into(), ..a.clone() })
+                    .collect(),
+            ),
         }
     }
 
@@ -975,10 +1099,15 @@ impl CombatEngine {
             members: self.members.iter().filter(|m| full || self.member_revisions.get(&m.id).is_some_and(|&r| r > since)).map(|m| m.id.clone()).collect(),
             weapon_contributions: snapshot.weapon_contributions.iter().flatten().map(|w| w.id.clone()).collect(),
             item_contributions: snapshot.item_contributions.iter().flatten().map(|i| i.id.clone()).collect(),
+            ability_contributions: snapshot.ability_contributions.iter().flatten().map(|a| a.id.clone()).collect(),
             removed_contributions: if full {
                 Vec::new()
             } else {
-                self.removed.iter().filter(|(revision, key)| *revision > since && !self.weapons.contains_key(&**key) && !self.items.contains_key(&**key)).map(|(_, key)| key.to_string()).collect()
+                self.removed
+                    .iter()
+                    .filter(|(revision, key)| *revision > since && !self.weapons.contains_key(&**key) && !self.items.contains_key(&**key) && !self.abilities.contains_key(&**key))
+                    .map(|(_, key)| key.to_string())
+                    .collect()
             },
             seconds: snapshot.timeline.iter().map(|p| p.second).collect(),
         };
@@ -998,7 +1127,10 @@ impl CombatEngine {
         // checkpoint always does) keeps the old copy until its next checkpoint.
         if let Some((point, _)) = self.timeline.get_mut(&(second - 2)) {
             let point = Arc::make_mut(point);
-            for values in [&mut point.damage, &mut point.healing].into_iter().chain([&mut point.weapon_damage, &mut point.weapon_healing, &mut point.item_damage, &mut point.item_healing].into_iter().flatten()) {
+            for values in [&mut point.damage, &mut point.healing]
+                .into_iter()
+                .chain([&mut point.weapon_damage, &mut point.weapon_healing, &mut point.item_damage, &mut point.item_healing, &mut point.ability_damage, &mut point.ability_healing].into_iter().flatten())
+            {
                 values.shrink();
             }
         }

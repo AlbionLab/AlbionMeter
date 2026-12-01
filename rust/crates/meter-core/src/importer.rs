@@ -199,13 +199,13 @@ pub fn import_combat(items: &[u8], spells: &[u8], localization: Option<&[u8]>, v
     let item_elements: Vec<Node> = children(item_document.root_element()).collect();
     let ids: HashSet<String> =
         item_elements.iter().filter(|i| i.has_attribute("slottype")).map(|i| attribute(*i, "uniquename").unwrap_or("").to_owned()).collect();
-    let names = match localization {
-        Some(localization) => read_names(localization, &ids)?,
-        None => HashMap::new(),
-    };
     let spell_document = parse(&spell_text)?;
     let spell_root = spell_document.root_element();
     let spell_names: HashSet<&str> = children(spell_root).filter_map(|s| attribute(s, "uniquename")).collect();
+    // A spell is named by its `namelocatag`, or by @SPELLS_ and its unique name as the client does without one.
+    let spell_tags: HashMap<&str, String> = children(spell_root)
+        .filter_map(|s| Some((attribute(s, "uniquename")?, attribute(s, "namelocatag").map(str::to_owned).unwrap_or_else(|| format!("@SPELLS_{}", attribute(s, "uniquename").unwrap_or(""))))))
+        .collect();
     let passives: HashSet<&str> = children(spell_root).filter(|s| s.tag_name().name() == "passivespell").filter_map(|s| attribute(s, "uniquename")).collect();
     let forms_text = transformations.map(open).transpose()?;
     let forms_document = forms_text.as_deref().map(parse).transpose()?;
@@ -258,7 +258,7 @@ pub fn import_combat(items: &[u8], spells: &[u8], localization: Option<&[u8]>, v
                 definitions.push(CombatItemDefinition {
                     index,
                     id: if level == 0 { id.to_owned() } else { format!("{id}@{level}") },
-                    name: names.get(id).cloned().unwrap_or_else(|| id.to_owned()),
+                    name: id.to_owned(),
                     slot: slot.to_owned(),
                     tier: integer(attribute(*item, "tier")),
                     enchantment: level,
@@ -310,7 +310,43 @@ pub fn import_combat(items: &[u8], spells: &[u8], localization: Option<&[u8]>, v
             index += 1;
         }
     }
+    // The item and spell names come from one pass over localization.bin (78 MB of XML): the items' English names and,
+    // for the spells an item's skills reach (the abilities a player sees, and the effects they trigger), the English
+    // and Portuguese display names. Spells no item reaches (mobs', the game's own) are left unnamed to keep the file small.
+    let reachable = reachable_spells(&definitions, &spell_definitions);
+    let mut keys: HashSet<String> = ids.iter().map(|id| format!("@ITEMS_{id}")).collect();
+    keys.extend(reachable.iter().filter_map(|spell| spell_tags.get(spell.as_str()).cloned()));
+    let localized = match localization {
+        Some(localization) => read_localized(localization, &keys)?,
+        None => HashMap::new(),
+    };
+    for item in &mut definitions {
+        let id = item.id.split('@').next().unwrap_or("");
+        if let Some((name, _)) = localized.get(&format!("@ITEMS_{id}")) {
+            item.name = name.clone();
+        }
+    }
+    for spell in spell_definitions.iter_mut().filter(|spell| reachable.contains(&spell.id)) {
+        if let Some((name, name_pt)) = spell_tags.get(spell.id.as_str()).and_then(|tag| localized.get(tag)) {
+            spell.name = Some(name.clone());
+            spell.name_pt = name_pt.clone().filter(|portuguese| portuguese != name);
+        }
+    }
     Ok(CombatSourceData { version: version.into(), items: definitions, spells: spell_definitions })
+}
+
+/// The spells any item's active or passive skills reach through their effect chains, the skills themselves included.
+fn reachable_spells(items: &[CombatItemDefinition], spells: &[CombatSpellDefinition]) -> HashSet<String> {
+    let effects: HashMap<&str, &Vec<String>> = spells.iter().map(|spell| (spell.id.as_str(), &spell.effects)).collect();
+    let mut reached: HashSet<String> = HashSet::new();
+    let mut pending: Vec<&str> = items.iter().flat_map(|item| item.spells.iter().flatten().chain(item.passive_spells.iter().flatten())).map(String::as_str).collect();
+    while let Some(spell) = pending.pop() {
+        if !reached.insert(spell.to_owned()) {
+            continue;
+        }
+        pending.extend(effects.get(spell).into_iter().flat_map(|effects| effects.iter().map(String::as_str)));
+    }
+    reached
 }
 
 fn read_indexed_weapons(items: &[u8], weapons: &[WeaponDefinition]) -> Result<Vec<IndexedWeaponDefinition>> {

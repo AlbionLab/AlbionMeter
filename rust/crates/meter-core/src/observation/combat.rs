@@ -127,7 +127,7 @@ struct Pending {
 }
 
 /// An event counted without an exact source or weapon, kept so later equipment can prove it (`_unsourced`): the
-/// counted event and its effect folded into 48 bytes. Its id is not kept: it is only ever moved within the engine that
+/// counted event and its effect folded into 56 bytes. Its id is not kept: it is only ever moved within the engine that
 /// counted it, named by `engine`.
 #[derive(Clone, Copy, Debug)]
 struct Unsourced {
@@ -138,8 +138,10 @@ struct Unsourced {
     kind: i32,
     weapon: i32,
     source: i32,
+    /// The ability counted (see [`CombatEvent::ability`]): a proof names the ability again from the proven source.
+    ability: i32,
     engine: u32,
-    /// Bits: spell, kind, weapon, source present.
+    /// Bits: spell, kind, weapon, source, ability present.
     present: u8,
     slot: u8,
     source_kind: u8,
@@ -173,6 +175,7 @@ impl Unsourced {
             kind: pack(effect.kind, 2, &mut present),
             weapon: pack(counted.weapon_index, 4, &mut present),
             source: pack(counted.source_item_index, 8, &mut present),
+            ability: pack(counted.ability, 16, &mut present),
             engine: engine as u32,
             present,
             slot: crate::cs::intern_code(counted.source_slot),
@@ -204,6 +207,8 @@ impl Unsourced {
             source_slot: crate::cs::interned(self.slot),
             source_kind: crate::cs::interned(self.source_kind),
             source_exact: self.exact,
+            ability: unpack(self.ability, 16, self.present),
+            over_time: over_time(unpack(self.kind, 2, self.present)),
         }
     }
     fn weapon(&self) -> Option<i32> {
@@ -216,6 +221,7 @@ impl Unsourced {
         let mut present = self.present & 3;
         self.weapon = pack(proven.weapon_index, 4, &mut present);
         self.source = pack(proven.source_item_index, 8, &mut present);
+        self.ability = pack(proven.ability, 16, &mut present);
         self.present = present;
         self.slot = crate::cs::intern_code(proven.source_slot);
         self.source_kind = crate::cs::intern_code(proven.source_kind);
@@ -244,6 +250,12 @@ fn same_state(a: &SettledState, b: &SettledState) -> bool {
 
 const MAXIMUM_UNRESOLVED: i64 = 100_000;
 const SKILL_SLOTS: [i32; 14] = [0, 0, 0, 3, 2, 4, -1, -1, -1, -1, -1, -1, 8, 9];
+
+/// A health update's origin kind (part 5): 0 and 1 are auto attacks (melee, ranged), 2 a direct hit, 3 an area, 4 a
+/// passive proc and 5 a tick of an effect over time.
+fn over_time(kind: Option<i32>) -> bool {
+    kind == Some(5)
+}
 const COLORS: [&str; 6] = ["#9ebbf3", "#b69aff", "#67cbd7", "#eab978", "#6dd1ad", "#eb95b7"];
 
 pub(crate) fn integer(value: Option<&Value>) -> Option<i64> {
@@ -1456,6 +1468,24 @@ impl CapturedCombatObservation {
         self.source_of(actor.id, gear.as_ref(), spells.as_ref(), effect)
     }
 
+    /// The ability behind an effect credited to `source`: the item's skill producing it, settled by the actor's chosen
+    /// skills when they are known (see [`CombatSourceCatalog::root_ability`]). An auto attack has none.
+    fn ability_of(&self, effect: &Pending, source: &ItemAttribution, spells: Option<&Gear>) -> Option<i32> {
+        if source.kind == "autoAttack" {
+            return None;
+        }
+        let spell = positive(effect.spell)?;
+        Some(match &self.sources {
+            Some(sources) => sources.root_ability(spell, source.index, spells.map_or(&[], |s| s)),
+            None => spell,
+        })
+    }
+
+    fn ability_of_actor(&self, effect: &Pending, source: &ItemAttribution, actor: &Entity) -> Option<i32> {
+        let spells = if actor.gear_seen >= self.identities_since { actor.spells.as_ref() } else { None };
+        self.ability_of(effect, source, spells)
+    }
+
     fn source_of(&mut self, actor_id: Option<Guid>, gear: Option<&Gear>, spells: Option<&Gear>, effect: &Pending) -> ItemAttribution {
         let Some(sources) = self.sources.clone() else { return ItemAttribution::unknown() };
         let source = sources.resolve(effect.spell, effect.kind, effect.delta < 0.0, gear.map_or(&[], |g| g), spells.map_or(&[], |s| s));
@@ -1595,6 +1625,7 @@ impl CapturedCombatObservation {
                     proven.source_slot = source.slot;
                     proven.source_kind = source.kind;
                     proven.source_exact = source.exact;
+                    proven.ability = if current { self.ability_of_actor(&effect, &source, actor) } else { self.ability_of(&effect, &source, None) };
                 }
                 // C# checks the id is in the engine's set: it is exactly when the engine that counted it is current.
                 if entry.engine == serial && self.engine.as_mut().unwrap().reattribute_counted(&counted, &proven) {
@@ -1909,6 +1940,8 @@ impl CapturedCombatObservation {
             source_slot: source_item.slot,
             source_kind: source_item.kind,
             source_exact: source_item.exact,
+            ability: self.ability_of_actor(&effect, &source_item, &actor),
+            over_time: over_time(effect.kind),
         };
         let Some(engine) = self.engine.as_mut() else { return false };
         if !engine.add(&counted) {
@@ -2279,6 +2312,7 @@ impl CapturedCombatObservation {
                     {
                         source = shared;
                     }
+                    let ability = self.ability_of(effect, &source, spells.as_ref());
                     self.engine.as_mut().unwrap().add(&CombatEvent {
                         id: effect.id.clone(),
                         actor_id: member.clone(),
@@ -2291,6 +2325,8 @@ impl CapturedCombatObservation {
                         source_slot: source.slot,
                         source_kind: source.kind,
                         source_exact: source.exact,
+                        ability,
+                        over_time: over_time(effect.kind),
                     });
                 }
                 self.count("unidentifiedPlayersKept", 1);

@@ -1,7 +1,7 @@
 //! A random dungeon or expedition run split into floors (`DungeonRun.cs`).
 
 use crate::cs::{CsMap, DateTimeOffset, Guid};
-use crate::engine::{CombatSnapshot, ItemContribution, PlayerStats, TimelinePoint, Values, WeaponContribution};
+use crate::engine::{AbilityContribution, CombatSnapshot, ItemContribution, PlayerStats, TimelinePoint, Values, WeaponContribution};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -286,11 +286,24 @@ impl DungeonRun {
                 ..(*group.last().unwrap()).clone()
             })
             .collect();
+        let mut abilities: CsMap<&str, Vec<&AbilityContribution>> = CsMap::new();
+        for ability in encounters.iter().flat_map(|e| e.ability_contributions.iter().flatten()) {
+            abilities.get_or_insert_with(ability.id.as_str(), Vec::new).push(ability);
+        }
+        let abilities = abilities
+            .values()
+            .map(|group| AbilityContribution {
+                damage: group.iter().map(|a| a.damage).sum(),
+                healing: group.iter().map(|a| a.healing).sum(),
+                ..(*group.last().unwrap()).clone()
+            })
+            .collect();
         // A second fed by one encounter point is that point (moved to its second): C# builds an equal copy by adding
         // it to empty maps. Only seconds where encounters meet are added up.
+        // Boxed: a point under construction is a few hundred bytes, a shared one a pointer.
         enum Slot {
             One(Arc<TimelinePoint>),
-            Many(TimelinePoint),
+            Many(Box<TimelinePoint>),
         }
         fn add(output: &mut Values, input: Option<&Values>) {
             for (key, value) in input.into_iter().flat_map(|values| values.iter()) {
@@ -305,6 +318,8 @@ impl DungeonRun {
             add(target.weapon_healing.as_mut().unwrap(), point.weapon_healing.as_ref());
             add(target.item_damage.as_mut().unwrap(), point.item_damage.as_ref());
             add(target.item_healing.as_mut().unwrap(), point.item_healing.as_ref());
+            add(target.ability_damage.get_or_insert_with(Values::new), point.ability_damage.as_ref());
+            add(target.ability_healing.get_or_insert_with(Values::new), point.ability_healing.as_ref());
         }
         fn moved(encounter: &CombatSnapshot, offset: f64) -> Vec<Arc<TimelinePoint>> {
             encounter
@@ -349,7 +364,7 @@ impl DungeonRun {
                 if let Slot::One(first) = slot {
                     let mut target = TimelinePoint::empty(first.second);
                     add_point(&mut target, first);
-                    *slot = Slot::Many(target);
+                    *slot = Slot::Many(Box::new(target));
                 }
                 if let Slot::Many(target) = slot {
                     add_point(target, point);
@@ -383,7 +398,7 @@ impl DungeonRun {
                 .into_iter()
                 .map(|slot| match slot {
                     Slot::One(point) => point,
-                    Slot::Many(point) => Arc::new(point),
+                    Slot::Many(point) => Arc::new(*point),
                 })
                 .collect()
         });
@@ -405,6 +420,7 @@ impl DungeonRun {
             party_id: None,
             weapon_contributions: Some(weapons),
             item_contributions: Some(items),
+            ability_contributions: Some(abilities),
         }
     }
 }

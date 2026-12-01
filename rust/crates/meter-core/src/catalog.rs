@@ -37,11 +37,18 @@ pub struct CombatSpellDefinition {
     /// file when false, so a combat.json written before the flag (and the C#-recorded fixtures) still reads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub neutral: bool,
+    /// The game's display name (its `namelocatag` in localization.bin), English and Brazilian Portuguese, only for
+    /// the spells an item's skills reach: what a player recognises as the ability behind an effect. Left out of the
+    /// file when absent, so an older combat.json still reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_pt: Option<String>,
 }
 
 impl CombatSpellDefinition {
     pub fn new(index: i32, id: &str, effects: Vec<String>) -> Self {
-        Self { index, id: id.into(), effects, neutral: false }
+        Self { index, id: id.into(), effects, neutral: false, name: None, name_pt: None }
     }
 }
 
@@ -73,6 +80,13 @@ impl ItemAttribution {
 
 type Name = u32;
 
+/// A spell's unique name and, when the game data names it, its display name in English and Portuguese.
+struct SpellLabel {
+    id: Box<str>,
+    name: Option<Box<str>>,
+    name_pt: Option<Box<str>>,
+}
+
 struct Item {
     definition: CombatItemDefinition,
     slot: &'static str,
@@ -92,8 +106,13 @@ pub struct CombatSourceCatalog {
     game_effects: FxHashSet<i32>,
     item_ids: FxHashSet<String>,
     descendants: FxHashMap<Name, FxHashSet<Name>>,
+    /// The first index of each spell name (a channelled spell has two), the one an ability is reported under.
+    canonical: FxHashMap<Name, i32>,
+    labels: FxHashMap<Name, SpellLabel>,
     family_by_effect: Mutex<FxHashMap<i32, Option<ItemAttribution>>>,
     producers: Mutex<FxHashMap<Name, Arc<FxHashMap<i32, bool>>>>,
+    /// (effect, item) → the item's skill that produces the effect, see [`Self::root_ability`].
+    roots: Mutex<FxHashMap<(i32, i32), i32>>,
     representatives: FxHashMap<String, i32>,
     ids_by_name: Mutex<Option<FxHashMap<String, String>>>,
 }
@@ -143,6 +162,8 @@ impl CombatSourceCatalog {
         let mut first_order = Vec::new();
         let mut spells = FxHashMap::default();
         let mut neutral: FxHashSet<Name> = FxHashSet::default();
+        let mut canonical = FxHashMap::default();
+        let mut labels = FxHashMap::default();
         for spell in &data.spells {
             let id = intern(&spell.id);
             spells.insert(spell.index, id);
@@ -152,6 +173,8 @@ impl CombatSourceCatalog {
             if let Entry::Vacant(entry) = by_name.entry(id) {
                 entry.insert(spell.effects.iter().map(|effect| intern(effect)).collect());
                 first_order.push(id);
+                canonical.insert(id, spell.index);
+                labels.insert(id, SpellLabel { id: spell.id.as_str().into(), name: spell.name.as_deref().map(Into::into), name_pt: spell.name_pt.as_deref().map(Into::into) });
             }
         }
         let mut descendants = FxHashMap::default();
@@ -209,8 +232,11 @@ impl CombatSourceCatalog {
             spells,
             game_effects,
             descendants,
+            canonical,
+            labels,
             family_by_effect: Mutex::new(FxHashMap::default()),
             producers: Mutex::new(FxHashMap::default()),
+            roots: Mutex::new(FxHashMap::default()),
             representatives,
             ids_by_name: Mutex::new(None),
         }
@@ -383,6 +409,68 @@ impl CombatSourceCatalog {
                 None => format!("Item #{index}"),
             },
         }
+    }
+
+    /// The unique name of a spell (`CURSEDOT_EFFECT`), for a spell the catalog knows.
+    pub fn spell_id(&self, index: i32) -> Option<&str> {
+        self.spells.get(&index).and_then(|name| self.labels.get(name)).map(|label| &*label.id)
+    }
+
+    /// The game's display name of a spell, English and (when translated) Portuguese; none for a spell the data
+    /// does not name (one no item reaches, or a combat.json from before the names).
+    pub fn spell_name(&self, index: i32) -> Option<(&str, Option<&str>)> {
+        let label = self.spells.get(&index).and_then(|name| self.labels.get(name))?;
+        Some((label.name.as_deref()?, label.name_pt.as_deref()))
+    }
+
+    /// The ability a player recognises behind an effect: the skill of the item credited with it (an active or a passive
+    /// in its skill list) whose chain produces the effect. A skill the player has chosen on the item settles a chain
+    /// several skills share; the effect itself is the answer when it is a skill of the item's, when no skill of the
+    /// item's reaches it, or when more than one does and none is chosen. Indices come back canonical (the first of a
+    /// channelled spell's two) so one ability is one row, and an index the catalog lacks comes back as it is.
+    pub fn root_ability(&self, effect_index: i32, item: Option<i32>, active_spells: &[Option<i32>]) -> i32 {
+        let Some(&effect) = self.spells.get(&effect_index) else { return effect_index };
+        let canonical = |name: Name| self.canonical.get(&name).copied().unwrap_or(effect_index);
+        let Some(item) = item.and_then(|item| self.items.get(&item)) else {
+            // No item to ask: the chosen skill that produces the effect, when exactly one does.
+            let mut chosen = active_spells.iter().flatten().filter_map(|active| self.spells.get(active)).filter(|&&root| root != effect && self.produces_name(root, effect));
+            return match (chosen.next(), chosen.next()) {
+                (Some(&root), None) => canonical(root),
+                _ => canonical(effect),
+            };
+        };
+        if let Some(&root) = self.roots.lock().unwrap().get(&(effect_index, item.definition.index)) {
+            return root;
+        }
+        let skills = || item.spells.iter().flatten().chain(item.passives.iter().flatten()).copied();
+        // A passive is in both lists: counted once.
+        let mut producing: Vec<Name> = Vec::new();
+        if skills().any(|skill| skill == effect) {
+            producing.push(effect);
+        } else {
+            producing.extend(skills().filter(|&skill| self.produces_name(skill, effect)));
+            producing.dedup();
+        }
+        let (root, settled) = match producing[..] {
+            [only] => (only, true),
+            [] => (effect, true),
+            _ => {
+                let mut chosen = active_spells.iter().flatten().filter_map(|active| self.spells.get(active)).filter(|root| producing.contains(root));
+                match (chosen.next(), chosen.next()) {
+                    (Some(&root), None) => (root, false),
+                    _ => (effect, false),
+                }
+            }
+        };
+        let root = canonical(root);
+        // A chain several skills share is settled by the chosen skill, which is the player's, not the item's: not cached.
+        if settled {
+            let mut cache = self.roots.lock().unwrap();
+            if cache.len() < 16_384 {
+                cache.insert((effect_index, item.definition.index), root);
+            }
+        }
+        root
     }
 
     pub fn resolve(&self, spell_index: Option<i32>, origin: Option<i32>, damage: bool, equipment: &[Option<i32>], active_spells: &[Option<i32>]) -> ItemAttribution {

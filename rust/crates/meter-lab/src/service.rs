@@ -5,7 +5,7 @@
 //! checks, when it lands, that the session is still the current one, so an answer for a session that was replaced or
 //! disconnected meanwhile never brings it back.
 
-use crate::compactor::{SessionCompactor, SourceDungeon, SourceFloor, SourceItem, SourceMember, SourceSecond, SourceSnapshot, SourceWeapon};
+use crate::compactor::{SessionCompactor, SourceAbility, SourceDungeon, SourceFloor, SourceItem, SourceMember, SourceSecond, SourceSnapshot, SourceWeapon};
 use crate::protocol::{self, SessionDelta};
 use crate::signalr::{HubConnection, HubError, HubState};
 use meter_store::{json, paths, DateTimeOffset};
@@ -190,6 +190,8 @@ struct State {
     pending_finish: Option<PendingFinish>,
     last_published: Option<Published>,
     published_start: Option<DateTimeOffset>,
+    /// The site listed "abilities" among its features when the session was created: its keys are sent.
+    site_abilities: bool,
 }
 
 struct Inner {
@@ -665,7 +667,7 @@ impl AlbionLabService {
             state.finished_record = state.record_id.take();
             state.session = None;
             state.last_published = None;
-            state.compactor = SessionCompactor::new();
+            state.compactor = SessionCompactor::with_abilities(state.site_abilities);
         }
         self.send_pending_finish().await
     }
@@ -734,7 +736,9 @@ impl AlbionLabService {
         state.record_id = Some(record_id.to_owned());
         state.failed_creates = 0;
         state.next_create = DateTimeOffset::default();
-        state.compactor = SessionCompactor::new();
+        // A site from before the ability keys lists no features and refuses a key type it does not know.
+        state.site_abilities = body.get("features").and_then(Value::as_array).is_some_and(|features| features.iter().any(|feature| feature.as_str() == Some(protocol::FEATURE_ABILITIES)));
+        state.compactor = SessionCompactor::with_abilities(state.site_abilities);
         state.session = Some(LabSession {
             id: text(&body, "id"),
             url: text(&body, "url"),
@@ -832,6 +836,23 @@ impl AlbionLabService {
                 unique_id: item.item_index.and_then(|index| context.item_id(index)),
             })
             .collect();
+        let abilities = snapshot
+            .ability_contributions
+            .iter()
+            .flatten()
+            .map(|ability| SourceAbility {
+                id: ability.id.clone(),
+                player_id: ability.player_id.clone(),
+                slot: ability.slot.clone(),
+                index: ability.item_index,
+                kind: ability.kind.clone(),
+                tier_observed: ability.tier_observed,
+                spell: ability.spell.clone(),
+                name: ability.name.clone(),
+                name_pt: ability.name_pt.clone(),
+                over_time: ability.over_time,
+            })
+            .collect();
         let timeline = snapshot
             .timeline
             .iter()
@@ -843,6 +864,8 @@ impl AlbionLabService {
                 weapon_healing: point.weapon_healing.as_ref().map(amounts),
                 item_damage: point.item_damage.as_ref().map(amounts),
                 item_healing: point.item_healing.as_ref().map(amounts),
+                ability_damage: point.ability_damage.as_ref().map(amounts),
+                ability_healing: point.ability_healing.as_ref().map(amounts),
             })
             .collect();
         SourceSnapshot {
@@ -854,6 +877,7 @@ impl AlbionLabService {
             members,
             weapons,
             items,
+            abilities,
             timeline,
         }
     }

@@ -83,13 +83,25 @@ fn canonical(json: &str) -> String {
     out
 }
 
+/// The shipped assets with the combat.json of the game version the fixtures were recorded with (1.32.030): a game patch
+/// renumbers spells and items, and the synthetic captures carry the old numbers.
+fn recorded_assets(directory: &std::path::Path) -> std::path::PathBuf {
+    let assets = directory.join("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    for entry in std::fs::read_dir(repo_assets()).unwrap().flatten() {
+        std::fs::copy(entry.path(), assets.join(entry.file_name())).unwrap();
+    }
+    std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/combat-1.32.030.json"), assets.join("combat.json")).unwrap();
+    assets
+}
+
 /// Replays one capture through a fresh runtime and returns the saved encounters' JSON and the events.
 fn replay(name: &str, frames: &[meter_core::CaptureFrame]) -> (Vec<String>, Vec<FeedEvent>) {
     let directory = temp_dir(name);
     let pcap = directory.join(format!("{name}.pcap"));
     std::fs::write(&pcap, write_pcap(frames, 101)).unwrap();
     let mut config = meter_runtime::Config::new(directory.join("storage"), Arc::new(FakeCapture::default()));
-    config.assets = Some(repo_assets());
+    config.assets = Some(recorded_assets(&directory));
     let mut meter = Meter::start(config);
     let from = meter.events.len();
     meter.handle().send(Command::Replay(pcap));

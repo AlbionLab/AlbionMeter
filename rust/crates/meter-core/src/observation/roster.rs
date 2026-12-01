@@ -174,10 +174,8 @@ impl PartyRosterObservation {
                 self.current = Some(PartyRosterSnapshot::build(members.into(), timestamp, true, "capture".into(), Some(timestamp), message.integer(0)));
             }
             231 => self.current = Some(PartyRosterSnapshot::build(Arc::from([]), timestamp, true, "capture".into(), Some(timestamp), None)),
-            235 => {
-                let Some(id) = message.get(1).and_then(|v| v.as_guid()).filter(|id| !id.is_empty()) else { return };
-                self.current = Some(self.without(id, timestamp));
-            }
+            // 235 (PartyLeaderChanged) names the new leader in field 1 and changes nobody's membership: the C# took it for a
+            // leave, which dropped the new leader (or everyone, when the local player took the lead) until the next list.
             232 | 234 => {
                 let Some(id) = message.get(1).and_then(|v| v.as_guid()) else { return };
                 if id.is_empty() {

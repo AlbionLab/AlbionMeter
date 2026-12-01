@@ -93,7 +93,8 @@ pub fn party() -> Vec<CaptureFrame> {
     s.server(equipment(402, &[7346, 0, 5347, 5005, 5397, 2900, 2662, 3098], &[3338]), 4_000_000);
     s.server(hit(900, 402, -500.0, 3338, 0), 4_100_000);
     s.server(msg(4, vec![(252, Value::Byte(44)), (0, 1955.into()), (3, 405.into()), (6, mate.into()), (15, 43846.into())]), 4_200_000);
-    s.server(msg(4, vec![(252, Value::Short(235)), (0, 43846.into()), (1, healer.into())]), 5_000_000);
+    // The healer leaves (234, PartyPlayerLeft); the C# fixture was recorded with 235, which it mistook for a leave too.
+    s.server(msg(4, vec![(252, Value::Short(234)), (0, 43846.into()), (1, healer.into())]), 5_000_000);
     s.server(hit(900, 404, -25.0, 3404, 0), 5_500_000);
     s.client(msg(2, vec![(253, Value::Byte(24)), (0, Value::Long(777)), (4, 3404.into())]), 6_000_000);
     s.server(msg(4, vec![(252, Value::Byte(18)), (0, 406.into()), (1, 30.into()), (2, 3404.into()), (5, Value::Long(777))]), 6_100_000);

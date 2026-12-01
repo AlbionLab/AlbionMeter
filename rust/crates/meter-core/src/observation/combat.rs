@@ -869,8 +869,9 @@ impl CapturedCombatObservation {
             self.equipment_container = Some(container);
         }
         let code = integer(field(252));
+        // Only 234 (PartyPlayerLeft) is a leave; 235 (PartyLeaderChanged) names the new leader, who stays a member.
         if wire.kind == 4
-            && matches!(code, Some(234 | 235))
+            && code == Some(234)
             && field(1).and_then(Value::as_guid).is_some_and(|leaver| Some(leaver) == self.local_id)
             && self.left_party.is_none()
             && self.roster_history.iter().all(|entry| entry.1.iter().all(|m| Some(*m) == self.local_id))
@@ -1124,7 +1125,7 @@ impl CapturedCombatObservation {
         {
             self.joins_seen.insert(joined);
         }
-        if matches!(code, Some(234 | 235))
+        if code == Some(234)
             && let Some(removed) = field(1).and_then(Value::as_guid)
             && !self.roster_confirmed
         {

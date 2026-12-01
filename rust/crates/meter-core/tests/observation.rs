@@ -238,7 +238,7 @@ fn after_a_capture_restart_only_a_full_party_list_confirms_membership_and_earlie
     assert!(snapshot.total_damage == 0.0 && diagnostic(&combat, "awaitingRoster") == Some(2) && snapshot.members.iter().all(|m| m.name != "Yesterday"));
     both(&mut roster, &mut combat, &local, p![252 => 230, 8 => guid_bytes(&[local_id, mate_id]), 9 => strings(&["Alpha", "Mate"])], 6_000_000);
     assert!(member_damage(&combat.snapshot().unwrap(), "Mate") == 150.0 && diagnostic(&combat, "creditedAfterRoster") == Some(2));
-    both(&mut roster, &mut combat, &local, p![252 => 235, 0 => 1, 1 => mate_id], 7_000_000);
+    both(&mut roster, &mut combat, &local, p![252 => 234, 0 => 1, 1 => mate_id], 7_000_000);
     both(&mut roster, &mut combat, &local, p![252 => 6, 0 => 30, 6 => 20, 2 => -70f32], 8_000_000);
     assert!(roster.snapshot().unwrap().members.iter().all(|m| m.id != mate_id) && combat.snapshot().unwrap().total_damage == 150.0);
     both(&mut roster, &mut combat, &local, p![252 => 6, 0 => 30, 6 => 20, 2 => -10f32], 8_500_000);
@@ -249,6 +249,31 @@ fn after_a_capture_restart_only_a_full_party_list_confirms_membership_and_earlie
     visits.sort();
     visits.dedup();
     assert_eq!(visits.len(), 2);
+}
+
+#[test]
+fn a_party_leader_change_keeps_every_member_whether_a_mate_or_the_local_player_takes_the_lead() {
+    let (local_id, mate_id) = (new_id(), new_id());
+    let local = local(local_id, 10, "Alpha", "dungeon", 1, "flow");
+    let mut roster = PartyRosterObservation::new();
+    let mut combat = CapturedCombatObservation::new(None);
+    combat.begin_session(Some(1), None);
+    combat.forget_identities(1_000_000);
+    both(&mut roster, &mut combat, &local, p![252 => 230, 0 => 43846, 8 => guid_bytes(&[local_id, mate_id]), 9 => strings(&["Alpha", "Mate"])], 2_000_000);
+    both(&mut roster, &mut combat, &local, p![252 => 29, 0 => 20, 1 => "Mate", 7 => mate_id], 3_000_000);
+    both(&mut roster, &mut combat, &local, p![252 => 6, 0 => 30, 6 => 20, 2 => -100f32], 4_000_000);
+    // The leader left the party: the game names the mate as the new leader (235), which is no leave.
+    both(&mut roster, &mut combat, &local, p![252 => 235, 0 => 43846, 1 => mate_id], 5_000_000);
+    both(&mut roster, &mut combat, &local, p![252 => 6, 0 => 30, 6 => 20, 2 => -50f32], 6_000_000);
+    // Then the local player takes the lead, which is no leave of the local player either.
+    both(&mut roster, &mut combat, &local, p![252 => 235, 0 => 43846, 1 => local_id], 7_000_000);
+    both(&mut roster, &mut combat, &local, p![252 => 6, 0 => 30, 6 => 20, 2 => -30f32], 8_000_000);
+    let members: Vec<Guid> = roster.snapshot().unwrap().members.iter().map(|m| m.id).collect();
+    assert!(members.contains(&local_id) && members.contains(&mate_id));
+    let snapshot = combat.snapshot().unwrap();
+    assert_eq!(member_damage(&snapshot, "Mate"), 180.0);
+    assert!(snapshot.members.iter().any(|m| m.name == "Mate" && m.membership == "active"));
+    assert!(diagnostic(&combat, "outsideParty").is_none() && combat.timeline().iter().all(|entry| entry.kind != "left"));
 }
 
 #[test]

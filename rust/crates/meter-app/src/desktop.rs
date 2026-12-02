@@ -121,6 +121,58 @@ pub fn save_overlay(overlay: &Overlay) {
     save_settings(&[("overlay", value.into())]);
 }
 
+/// How the overlay looks, set from its gear: the metric it ranks (its own, apart from the meter's), the opacity of its
+/// background, of the bars and of the texts on them (0–1), and the size of those texts (px).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OverlayLook {
+    pub healing: bool,
+    pub background: f32,
+    pub bars: f32,
+    pub texts: f32,
+    pub font: f32,
+}
+
+impl Default for OverlayLook {
+    fn default() -> Self {
+        Self { healing: false, background: 0.88, bars: 0.16, texts: 1.0, font: 12.0 }
+    }
+}
+
+impl OverlayLook {
+    pub const FONT: (f32, f32) = (9.0, 18.0);
+
+    /// Each value brought into its range (a settings.json edited by hand).
+    pub fn clamped(self) -> Self {
+        Self { background: self.background.clamp(0.0, 1.0), bars: self.bars.clamp(0.0, 1.0), texts: self.texts.clamp(0.2, 1.0), font: self.font.clamp(Self::FONT.0, Self::FONT.1), ..self }
+    }
+}
+
+pub fn overlay_look() -> OverlayLook {
+    let saved = setting("overlayLook").and_then(|value| value.as_object().cloned()).unwrap_or_default();
+    let defaults = OverlayLook::default();
+    let number = |key: &str, default: f32| saved.get(key).and_then(|value| value.as_f64()).map_or(default, |value| value as f32);
+    OverlayLook {
+        healing: saved.get("metric").and_then(|value| value.as_str()) == Some("healing"),
+        background: number("background", defaults.background),
+        bars: number("bars", defaults.bars),
+        texts: number("texts", defaults.texts),
+        font: number("font", defaults.font),
+    }
+    .clamped()
+}
+
+pub fn save_overlay_look(look: &OverlayLook) {
+    let round = |value: f32| ((value as f64) * 100.0).round() / 100.0;
+    let value = serde_json::json!({
+        "metric": if look.healing { "healing" } else { "damage" },
+        "background": round(look.background),
+        "bars": round(look.bars),
+        "texts": round(look.texts),
+        "font": round(look.font),
+    });
+    save_settings(&[("overlayLook", value)]);
+}
+
 /// Wayland gives an app no way to keep its window above others (the compositor decides), so the option is not offered.
 /// Windows: the whole meter keeps one scale, the main monitor's at start, on every monitor. Following each monitor's
 /// scale made the windows change size whenever they crossed to another one (and the overlay, sized by Slint in logical

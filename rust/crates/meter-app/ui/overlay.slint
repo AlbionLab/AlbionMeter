@@ -21,16 +21,37 @@ component OverlayButton {
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
-// A player of the ranking in one 22 px line: rank, name, total, rate, and a thin bar of their share of the top one.
+// How the overlay looks, set from its gear (desktop::OverlayLook): opacities 0–1, font in px.
+export struct OverlayLook {
+    background: float,
+    bars: float,
+    texts: float,
+    font: float,
+}
+
+// The overlay's texts besides its heading, translated in Rust.
+export struct OverlayLabels {
+    metric: string,
+    settings: string,
+    background: string,
+    bars: string,
+    texts: string,
+    font: string,
+    reset: string,
+}
+
+// A player of the ranking in one line: rank, name, total, rate, and a thin bar of their share of the top one. At the
+// default 12 px the line is 22 px high; it and the columns grow with the font.
 component OverlayRow {
     in property <BarRow> bar;
-    height: 22px;
+    in property <OverlayLook> look;
+    private property <float> scale: look.font / 12;
     opacity: bar.fraction > 0 ? 1 : 0.55;
     Rectangle {
         x: 0;
         width: parent.width * bar.fraction;
         border-radius: 3px;
-        background: bar.color.with-alpha(0.16);
+        background: bar.color.with-alpha(look.bars);
     }
     Rectangle {
         x: 0;
@@ -38,16 +59,67 @@ component OverlayRow {
         width: parent.width * bar.fraction;
         height: 2px;
         border-radius: 1px;
-        background: bar.color;
+        background: bar.color.with-alpha(min(1, look.bars * 6.25));
     }
     HorizontalLayout {
         padding-left: 4px;
         padding-right: 4px;
         spacing: 6px;
-        Text { width: 14px; text: bar.rank; color: Theme.muted; font-family: Theme.mono; font-size: 10.5px; horizontal-alignment: right; vertical-alignment: center; }
-        Text { text: bar.name; color: Theme.text; font-size: 12px; font-weight: 600; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
-        Text { width: 58px; text: bar.value; color: Theme.text; font-family: Theme.mono; font-size: 11.5px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
-        Text { width: 76px; text: bar.rate; color: Theme.text-2; font-family: Theme.mono; font-size: 10.5px; horizontal-alignment: right; vertical-alignment: center; }
+        Text { width: 14px * scale; text: bar.rank; color: Theme.muted.with-alpha(look.texts); font-family: Theme.mono; font-size: 10.5px * scale; horizontal-alignment: right; vertical-alignment: center; }
+        Text { text: bar.name; color: Theme.text.with-alpha(look.texts); font-size: 12px * scale; font-weight: 600; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+        Text { width: 58px * scale; text: bar.value; color: Theme.text.with-alpha(look.texts); font-family: Theme.mono; font-size: 11.5px * scale; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
+        Text { width: 76px * scale; text: bar.rate; color: Theme.text-2.with-alpha(look.texts); font-family: Theme.mono; font-size: 10.5px * scale; horizontal-alignment: right; vertical-alignment: center; }
+    }
+}
+
+// One setting of the overlay's gear: its name, a track to drag, and the value as shown.
+component OverlaySlider {
+    in property <string> label;
+    in property <string> shown;
+    in property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in property <float> step: 0.05;
+    callback changed(float);
+    private property <float> fraction: (value - minimum) / (maximum - minimum);
+    // The value under `x` of the track, on a step.
+    function pick(x: length, width: length) {
+        let picked = minimum + (x - 6px) / max(1px, width - 12px) * (maximum - minimum);
+        root.changed(clamp(round(picked / step) * step, minimum, maximum));
+    }
+    height: 22px;
+    accessible-role: slider;
+    accessible-label: label;
+    accessible-value: shown;
+    accessible-value-minimum: minimum;
+    accessible-value-maximum: maximum;
+    accessible-value-step: step;
+    accessible-action-increment => { changed(min(maximum, value + step)); }
+    accessible-action-decrement => { changed(max(minimum, value - step)); }
+    HorizontalLayout {
+        spacing: 8px;
+        Text { width: 64px; text: label; color: Theme.text-2; font-size: 11px; overflow: elide; vertical-alignment: center; }
+        Rectangle {
+            horizontal-stretch: 1;
+            Rectangle { x: 6px; y: (parent.height - 4px) / 2; width: parent.width - 12px; height: 4px; border-radius: 2px; background: #ffffff1f; }
+            Rectangle { x: 6px; y: (parent.height - 4px) / 2; width: (parent.width - 12px) * fraction; height: 4px; border-radius: 2px; background: Theme.accent; }
+            Rectangle {
+                x: (parent.width - 12px) * fraction;
+                y: (parent.height - 12px) / 2;
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: touch.pressed || touch.has-hover ? Theme.accent-hover : Theme.accent;
+            }
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left { root.pick(self.mouse-x, self.width); }
+                }
+                moved => { if self.pressed { root.pick(self.mouse-x, self.width); } }
+            }
+        }
+        Text { width: 34px; text: shown; color: Theme.text; font-family: Theme.mono; font-size: 10.5px; horizontal-alignment: right; vertical-alignment: center; }
     }
 }
 
@@ -66,8 +138,9 @@ component OverlayEdges {
 }
 
 // The floating overlay: the current meter's first players in a small see-through window kept above the others (the
-// game). Pressing anywhere outside its buttons moves it unless it is pinned in place. Texts come translated from Rust
-// (this window has its own globals).
+// game). Pressing anywhere outside its buttons moves it unless it is pinned in place. It ranks damage or healing on its
+// own (DPS / HPS in its header), and its gear sets how it looks. Texts come translated from Rust (this window has its
+// own globals).
 export component OverlayWindow inherits Window {
     in property <[BarRow]> bars;
     in property <string> heading;
@@ -76,18 +149,27 @@ export component OverlayWindow inherits Window {
     in property <bool> pinned;
     in property <bool> copied;
     in property <bool> can-copy;
+    in property <bool> healing;
     in property <string> pin-label;
     in property <string> copy-label;
     in property <string> close-label;
+    in property <OverlayLabels> labels;
+    in-out property <OverlayLook> look: { background: 0.88, bars: 0.16, texts: 1, font: 12 };
+    in-out property <bool> settings-open;
     in property <string> font;
     // The software renderer draws see-through pixels only on Wayland; elsewhere (Windows, X11) they would be black, so
-    // the overlay is drawn opaque with square corners there.
+    // the overlay is drawn opaque with square corners there, and its background has no opacity to set.
     in property <bool> see-through: true;
     callback drag();
     callback toggle-pin();
+    callback toggle-metric();
     callback copy();
     callback close-overlay();
     callback resize(string);
+    callback look-changed(OverlayLook);
+    callback reset-look();
+    private property <length> row-height: round(look.font * 22 / 12) * 1px;
+    private property <length> pitch: row-height + 3px;
     title: "Albion Meter";
     icon: @image-url("../assets/icon.png");
     no-frame: true;
@@ -95,17 +177,17 @@ export component OverlayWindow inherits Window {
     background: see-through ? transparent : #0b0d13;
     default-font-family: font;
     default-font-size: 12px;
-    // Resized from its edges while not locked: never smaller than six players (6 + 22 + 3 header, 6 × 25 − 3 rows,
-    // 3 + 13 note, 8 bottom), opening with room for eight; the list scrolls past what fits.
-    min-width: 220px;
+    // Resized from its edges while not locked: never smaller than six players at the default font (6 + 22 + 3 header,
+    // 6 × 25 − 3 rows, 3 + 13 note, 8 bottom), opening with room for eight; the list scrolls past what fits.
+    min-width: 240px;
     min-height: 206px;
     preferred-width: 300px;
     preferred-height: 256px;
     Rectangle {
         border-radius: see-through ? 10px : 0px;
         border-width: 1px;
-        border-color: #ffffff1a;
-        background: see-through ? #0b0d13e0 : #0b0d13;
+        border-color: see-through ? #ffffff.with-alpha(0.1 * min(1, look.background / 0.88)) : #ffffff1a;
+        background: see-through ? #0b0d13.with-alpha(look.background) : #0b0d13;
     }
     TouchArea {
         mouse-cursor: pinned ? default : move;
@@ -121,6 +203,18 @@ export component OverlayWindow inherits Window {
             spacing: 4px;
             Image { source: @image-url("../assets/mark.png"); width: 16px; height: 16px; y: (parent.height - 16px) / 2; }
             Text { text: heading; color: Theme.text-2; font-size: 11px; font-weight: 700; letter-spacing: 0.4px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            metric := OverlayButton {
+                width: 32px;
+                label: labels.metric;
+                clicked => { root.toggle-metric(); }
+                Text { text: healing ? "HPS" : "DPS"; color: healing ? Theme.good : metric.ink; font-family: Theme.mono; font-size: 10.5px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            }
+            gear := OverlayButton {
+                label: labels.settings;
+                active: settings-open;
+                clicked => { root.settings-open = !root.settings-open; }
+                Icon { d: Icons.settings; size: 13px; color: gear.ink; }
+            }
             pin := OverlayButton {
                 label: pin-label;
                 active: pinned;
@@ -143,14 +237,74 @@ export component OverlayWindow inherits Window {
                 Path { width: 9px; height: 9px; viewbox-width: 10; viewbox-height: 10; commands: "M0 0l10 10M10 0L0 10"; stroke: close.ink; stroke-width: 1.2px; }
             }
         }
-        if bars.length == 0: Text { text: empty; color: Theme.muted; font-size: 11.5px; vertical-stretch: 1; min-height: 30px; horizontal-alignment: center; vertical-alignment: center; }
-        if bars.length > 0: Rectangle {
+        // The gear's settings, over a line of the ranking that shows them as they change (a sample one before a fight).
+        if settings-open: Rectangle {
+            vertical-stretch: 1;
+            min-height: 22px;
+            settings := Flickable {
+                viewport-width: self.width;
+                viewport-height: panel.preferred-height;
+                panel := VerticalLayout {
+                    width: settings.width;
+                    spacing: 4px;
+                    OverlayRow {
+                        height: row-height;
+                        look: look;
+                        bar: bars.length > 0 ? bars[0] : { rank: 1, name: "Albion", color: Theme.accent, fraction: 0.7, value: "1.2m", rate: healing ? "4.1k HPS" : "8.4k DPS" };
+                    }
+                    if see-through: OverlaySlider {
+                        label: labels.background;
+                        value: look.background;
+                        shown: "\{round(look.background * 100)}%";
+                        changed(value) => { root.look.background = value; root.look-changed(root.look); }
+                    }
+                    OverlaySlider {
+                        label: labels.bars;
+                        value: look.bars;
+                        shown: "\{round(look.bars * 100)}%";
+                        changed(value) => { root.look.bars = value; root.look-changed(root.look); }
+                    }
+                    OverlaySlider {
+                        label: labels.texts;
+                        value: look.texts;
+                        minimum: 0.2;
+                        shown: "\{round(look.texts * 100)}%";
+                        changed(value) => { root.look.texts = value; root.look-changed(root.look); }
+                    }
+                    OverlaySlider {
+                        label: labels.font;
+                        value: look.font;
+                        minimum: 9;
+                        maximum: 18;
+                        step: 1;
+                        shown: "\{round(look.font)}px";
+                        changed(value) => { root.look.font = value; root.look-changed(root.look); }
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        reset := Rectangle {
+                            height: 20px;
+                            width: reset-text.preferred-width + 12px;
+                            border-radius: 5px;
+                            background: reset-touch.has-hover ? #ffffff14 : transparent;
+                            accessible-role: button;
+                            accessible-label: labels.reset;
+                            accessible-action-default => { root.reset-look(); }
+                            reset-text := Text { text: labels.reset; color: reset-touch.has-hover ? Theme.text : Theme.muted; font-size: 11px; vertical-alignment: center; }
+                            reset-touch := TouchArea { mouse-cursor: pointer; clicked => { root.reset-look(); } }
+                        }
+                    }
+                }
+            }
+        }
+        if !settings-open && bars.length == 0: Text { text: empty; color: Theme.muted; font-size: 11.5px; vertical-stretch: 1; min-height: 30px; horizontal-alignment: center; vertical-alignment: center; }
+        if !settings-open && bars.length > 0: Rectangle {
             vertical-stretch: 1;
             min-height: 22px;
             list := Flickable {
                 viewport-width: self.width;
-                viewport-height: bars.length * 25px - 3px;
-                for row[index] in bars: OverlayRow { x: 0; y: index * 25px; width: list.width - (list.viewport-height > list.height ? 6px : 0px); bar: row; }
+                viewport-height: bars.length * pitch - 3px;
+                for row[index] in bars: OverlayRow { x: 0; y: index * pitch; height: row-height; width: list.width - (list.viewport-height > list.height ? 6px : 0px); bar: row; look: look; }
             }
             // A thin bar showing where the list is, when it does not fit.
             if list.viewport-height > list.height: Rectangle {
@@ -162,7 +316,7 @@ export component OverlayWindow inherits Window {
                 background: #ffffff33;
             }
         }
-        if note != "": Text { vertical-stretch: 0; text: note; color: Theme.muted; font-family: Theme.mono; font-size: 10px; overflow: elide; horizontal-alignment: right; }
+        if !settings-open && note != "": Text { vertical-stretch: 0; text: note; color: Theme.muted; font-family: Theme.mono; font-size: 10px; overflow: elide; horizontal-alignment: right; }
     }
     if !pinned: OverlayEdges { width: root.width; height: root.height; resize(side) => { root.resize(side); } }
 }

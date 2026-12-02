@@ -543,6 +543,40 @@ fn the_overlay_shows_the_meter_moves_pins_copies_and_closes() {
 }
 
 #[test]
+fn the_overlay_switches_to_healing_on_its_own_and_its_gear_sets_how_it_looks() {
+    let ui = start("meter-damage", Language::En);
+    ui.click("Overlay");
+    let overlay = ui.controller.borrow().overlay().expect("the overlay window was made");
+    let find = |label: &str| ElementHandle::find_by_accessible_label(&overlay, label).next().unwrap_or_else(|| panic!("no overlay control labelled {label:?}"));
+    find("Show healing").mock_single_click(PointerEventButton::Left);
+    assert!(overlay.get_healing());
+    assert!(overlay.get_heading().starts_with("HEALING · "));
+    assert!(overlay.get_note().contains("HPS"));
+    assert_eq!(ui.app.global::<MeterState>().get_metric(), "damage", "the meter keeps its own metric");
+    find("Copy ranking as text").mock_single_click(PointerEventButton::Left);
+    assert_eq!(ui.app.get_clipboard(), ranking_text(&ui.snapshot(), Metric::Healing));
+    find("Show damage").mock_single_click(PointerEventButton::Left);
+    assert!(!overlay.get_healing());
+    // The gear shows its settings in place of the list; each slider changes the look the rows are drawn with.
+    find("Overlay settings").mock_single_click(PointerEventButton::Left);
+    assert!(overlay.get_settings_open());
+    let bars = overlay.get_look().bars;
+    find("Bars").invoke_accessible_increment_action();
+    assert!(overlay.get_look().bars > bars);
+    for _ in 0..3 {
+        find("Font").invoke_accessible_increment_action();
+    }
+    assert_eq!(overlay.get_look().font, 15.0);
+    find("Texts").invoke_accessible_decrement_action();
+    assert!(overlay.get_look().texts < 1.0);
+    find("Reset to default").mock_single_click(PointerEventButton::Left);
+    assert_eq!(overlay.get_look().font, 12.0);
+    assert_eq!(overlay.get_look().texts, 1.0);
+    find("Overlay settings").mock_single_click(PointerEventButton::Left);
+    assert!(!overlay.get_settings_open());
+}
+
+#[test]
 fn closing_hides_to_the_tray_after_a_note_or_quits_without_background_mode() {
     let ui = start("meter-damage", Language::En);
     let meter = ui.app.global::<MeterState>();

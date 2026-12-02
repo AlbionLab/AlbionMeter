@@ -23,6 +23,8 @@ mod headless;
 mod instance;
 mod i18n;
 mod journal;
+#[cfg(windows)]
+mod layered;
 mod mailbox;
 mod merge;
 mod ranking;

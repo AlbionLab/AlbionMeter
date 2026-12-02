@@ -157,8 +157,9 @@ export component OverlayWindow inherits Window {
     in-out property <OverlayLook> look: { background: 0.88, bars: 0.16, texts: 1, font: 12 };
     in-out property <bool> settings-open;
     in property <string> font;
-    // The software renderer draws see-through pixels only on Wayland; elsewhere (Windows, X11) they would be black, so
-    // the overlay is drawn opaque with square corners there, and its background has no opacity to set.
+    // The software renderer draws see-through pixels only on Wayland, and on Windows once the overlay is a layered window
+    // (src/layered.rs); elsewhere (X11) they would be black, so the overlay is drawn opaque with square corners there,
+    // and its background has no opacity to set.
     in property <bool> see-through: true;
     callback drag();
     callback toggle-pin();
@@ -187,7 +188,8 @@ export component OverlayWindow inherits Window {
         border-radius: see-through ? 10px : 0px;
         border-width: 1px;
         border-color: see-through ? #ffffff.with-alpha(0.1 * min(1, look.background / 0.88)) : #ffffff1a;
-        background: see-through ? #0b0d13.with-alpha(look.background) : #0b0d13;
+        // Never fully clear: on Windows a pixel with no alpha at all lets clicks through to the game.
+        background: see-through ? #0b0d13.with-alpha(max(0.02, look.background)) : #0b0d13;
     }
     TouchArea {
         mouse-cursor: pinned ? default : move;

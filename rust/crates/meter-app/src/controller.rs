@@ -1393,7 +1393,16 @@ impl Controller {
                 match OverlayWindow::new() {
                     Ok(overlay) => {
                         use slint::winit_030::{EventResult, WinitWindowAccessor};
-                        overlay.window().on_winit_window_event(|window, event| desktop::hold_scale(window, event).unwrap_or(EventResult::Propagate));
+                        #[cfg(windows)]
+                        let weak = overlay.as_weak();
+                        overlay.window().on_winit_window_event(move |window, event| {
+                            // Layered, the overlay is sent a frame of its own after each one Slint draws.
+                            #[cfg(windows)]
+                            if matches!(event, slint::winit_030::winit::event::WindowEvent::RedrawRequested) {
+                                crate::layered::redraw_soon(weak.clone());
+                            }
+                            desktop::hold_scale(window, event).unwrap_or(EventResult::Propagate)
+                        });
                         self.bind_overlay(&overlay);
                         self.overlay = Some(overlay);
                     }
@@ -1487,6 +1496,11 @@ impl Controller {
                 use slint::winit_030::WinitWindowAccessor;
                 use slint::winit_030::winit::platform::windows::WindowExtWindows;
                 overlay.window().with_winit_window(|winit| winit.set_skip_taskbar(true));
+                // Drawn with its alpha from now on, its background can be see-through.
+                overlay.set_see_through(true);
+                if !crate::layered::attach(&overlay) {
+                    overlay.set_see_through(false);
+                }
             }
             desktop::keep_on_screen(overlay.window());
         });

@@ -30,6 +30,8 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 [target.'cfg(windows)'.dependencies]
 slint = { version = "1.19", default-features = false, features = ["renderer-femtovg"] }
 meter-capture.workspace = true
+# The overlay as a layered window, drawn with its alpha (src/layered.rs).
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 
 # The icon in the notification area (tray), which keeps the meter reachable while it runs in the background: the Win32
 # one on Windows (no GTK: tray-icon's default libappindicator is off), a D-Bus StatusNotifierItem on Linux through the

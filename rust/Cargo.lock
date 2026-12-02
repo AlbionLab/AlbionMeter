@@ -2997,6 +2997,7 @@ dependencies = [
  "slint-build",
  "tray-icon",
  "velopack",
+ "windows",
  "winresource",
 ]
 

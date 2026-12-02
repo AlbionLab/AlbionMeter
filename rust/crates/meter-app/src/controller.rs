@@ -20,7 +20,7 @@ use crate::merge::Record;
 use crate::ranking::{Metric, contributions, player_names, ranking_text};
 use crate::ranking_image;
 use crate::tray::{self, Tray};
-use crate::{AppWindow, OverlayWindow, JournalState, BarRow, CaptureState, CatalogRow, CatalogState, DiagRow, LabState, MeterState, MobRow, SelectOption, Shell, T};
+use crate::{AppWindow, OverlayLabels, OverlayLook, OverlayWindow, JournalState, BarRow, CaptureState, CatalogRow, CatalogState, DiagRow, LabState, MeterState, MobRow, SelectOption, Shell, T};
 
 /// The second click of a double click on a record control is dropped (the browser's `event.detail > 1`).
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
@@ -238,6 +238,9 @@ pub struct Controller {
     overlay_position: Cell<Option<(i32, i32)>>,
     overlay_size: Cell<Option<(u32, u32)>>,
     overlay_copied: slint::Timer,
+    /// Its metric and look (its gear), saved a moment after the last change while a slider is dragged.
+    overlay_look: desktop::OverlayLook,
+    overlay_look_save: slint::Timer,
     /// The icon in the notification area; without one (no tray host), closing the window quits.
     pub tray: Option<Tray>,
     pub tray_available: bool,
@@ -306,6 +309,8 @@ impl Controller {
             overlay_position: Cell::new(None),
             overlay_size: Cell::new(None),
             overlay_copied: slint::Timer::default(),
+            overlay_look: desktop::OverlayLook::default(),
+            overlay_look_save: slint::Timer::default(),
             tray: None,
             tray_available: false,
             background: false,
@@ -674,9 +679,9 @@ impl Controller {
         });
     }
 
-    fn render_meter(&self) {
+    /// The ranking of one metric, as the meter and the overlay show it: its rows and the party's total under them.
+    fn ranking(&self, metric: Metric) -> (Vec<BarRow>, String) {
         let language = self.language();
-        let metric = self.metric;
         let snapshot = self.record.snapshot.as_deref();
         let live = snapshot.is_some_and(|snapshot| &*snapshot.mode == "live");
         let elapsed = snapshot.filter(|_| live).map_or(0.0, |snapshot| snapshot.elapsed_seconds);
@@ -688,32 +693,45 @@ impl Controller {
             snapshot.map(|snapshot| snapshot.members.iter().filter(|player| player.membership != Membership::Unconfirmed || player.damage + player.healing > 0.0).collect()).unwrap_or_default();
         players.sort_by(|a, b| metric.of(b).total_cmp(&metric.of(a)));
         let top = players.first().map_or(0.0, |player| metric.of(player));
-        let rows = players.iter().enumerate().map(|(index, player)| {
-            let value = metric.of(player);
-            let share = match metric {
-                Metric::Damage => player.damage_share,
-                Metric::Healing => player.healing_share,
-            };
-            let icon = player.weapon_id.as_ref().and_then(|id| self.icons.get(id)).cloned().flatten();
-            BarRow {
-                id: player.id.as_ref().into(),
-                rank: index as i32 + 1,
-                name: player.name.as_ref().into(),
-                weapon: player.weapon.as_ref().into(),
-                has_icon: icon.is_some(),
-                icon: icon.unwrap_or_default(),
-                color: color(&player.color),
-                fraction: if top > 0.0 { (value / top) as f32 } else { 0.0 },
-                value: compact(language, value).into(),
-                share: percent(language, share).into(),
-                rate: format!("{} {}", precise(language, metric.rate(player)), metric.unit()).into(),
-            }
-        });
-        sync(&self.bars, rows);
+        let rows = players
+            .iter()
+            .enumerate()
+            .map(|(index, player)| {
+                let value = metric.of(player);
+                let share = match metric {
+                    Metric::Damage => player.damage_share,
+                    Metric::Healing => player.healing_share,
+                };
+                let icon = player.weapon_id.as_ref().and_then(|id| self.icons.get(id)).cloned().flatten();
+                BarRow {
+                    id: player.id.as_ref().into(),
+                    rank: index as i32 + 1,
+                    name: player.name.as_ref().into(),
+                    weapon: player.weapon.as_ref().into(),
+                    has_icon: icon.is_some(),
+                    icon: icon.unwrap_or_default(),
+                    color: color(&player.color),
+                    fraction: if top > 0.0 { (value / top) as f32 } else { 0.0 },
+                    value: compact(language, value).into(),
+                    share: percent(language, share).into(),
+                    rate: format!("{} {}", precise(language, metric.rate(player)), metric.unit()).into(),
+                }
+            })
+            .collect();
         let rate = if live && elapsed > 0.0 { total / elapsed } else { 0.0 };
         let note = tf(language, "{total} total · {rate} party {unit}", &[("total", &compact(language, total)), ("rate", &precise(language, rate)), ("unit", metric.unit())]);
+        (rows, note)
+    }
+
+    fn render_meter(&self) {
+        let metric = self.metric;
+        let snapshot = self.record.snapshot.as_deref();
+        let live = snapshot.is_some_and(|snapshot| &*snapshot.mode == "live");
+        let elapsed = snapshot.filter(|_| live).map_or(0.0, |snapshot| snapshot.elapsed_seconds);
+        let (rows, note) = self.ranking(metric);
+        sync(&self.bars, rows);
         // Icons the cache has not delivered yet are asked for once.
-        for id in players.iter().filter_map(|player| player.weapon_id.as_ref()) {
+        for id in snapshot.iter().flat_map(|snapshot| &snapshot.members).filter(|player| player.membership != Membership::Unconfirmed || player.damage + player.healing > 0.0).filter_map(|player| player.weapon_id.as_ref()) {
             if !self.icons.contains_key(id) && self.requested.borrow_mut().insert(id.clone()) {
                 self.send(Command::Icon(id.clone()));
             }
@@ -1270,6 +1288,7 @@ impl Controller {
         self.overlay_pinned = saved.pinned;
         self.overlay_position.set(saved.position);
         self.overlay_size.set(saved.size);
+        self.overlay_look = desktop::overlay_look();
         self.render_background();
         if saved.visible {
             self.show_overlay(true);
@@ -1423,6 +1442,25 @@ impl Controller {
             this.render_overlay();
             this.save_overlay(true);
         }));
+        overlay.on_toggle_metric(callback(|this| {
+            this.overlay_look.healing = !this.overlay_look.healing;
+            this.render_overlay();
+            this.save_overlay_look();
+        }));
+        overlay.on_reset_look(callback(|this| {
+            this.overlay_look = desktop::OverlayLook { healing: this.overlay_look.healing, ..Default::default() };
+            this.render_overlay();
+            this.save_overlay_look();
+        }));
+        let this = self.this.clone();
+        overlay.on_look_changed(move |look| {
+            if let Some(this) = this.upgrade() {
+                let mut this = this.borrow_mut();
+                let healing = this.overlay_look.healing;
+                this.overlay_look = desktop::OverlayLook { healing, background: look.background, bars: look.bars, texts: look.texts, font: look.font }.clamped();
+                this.save_overlay_look();
+            }
+        });
         overlay.on_copy(callback(Controller::overlay_copy));
         let this = self.this.clone();
         overlay.on_resize(move |side| {
@@ -1473,13 +1511,28 @@ impl Controller {
         release_grab(overlay);
     }
 
+    fn overlay_metric(&self) -> Metric {
+        if self.overlay_look.healing { Metric::Healing } else { Metric::Damage }
+    }
+
+    /// The overlay's metric and look, written once its sliders have rested for a moment (settings.json is rewritten
+    /// whole on each save).
+    fn save_overlay_look(&self) {
+        if !self.persist {
+            return;
+        }
+        let look = self.overlay_look;
+        self.overlay_look_save.start(slint::TimerMode::SingleShot, Duration::from_millis(400), move || desktop::save_overlay_look(&look));
+    }
+
     /// The ranking as text, as Copy → Ranking as text does; the button shows a check for a moment.
     fn overlay_copy(&mut self) {
         let Some(snapshot) = self.record.snapshot.clone() else { return };
-        if contributions(&snapshot, self.metric).is_empty() {
+        let metric = self.overlay_metric();
+        if contributions(&snapshot, metric).is_empty() {
             return;
         }
-        self.clipboard(&ranking_text(&snapshot, self.metric));
+        self.clipboard(&ranking_text(&snapshot, metric));
         let Some(overlay) = &self.overlay else { return };
         overlay.set_copied(true);
         let weak = overlay.as_weak();
@@ -1522,14 +1575,31 @@ impl Controller {
 
     fn fill_overlay(&self, overlay: &OverlayWindow) {
         let language = self.language();
-        sync(&self.overlay_bars, self.bars.iter());
-        let (clock, note) = self.with_meter(|meter| (meter.get_clock(), meter.get_total_note()));
-        let metric = t(language, if self.metric == Metric::Healing { "Healing" } else { "Damage" });
-        overlay.set_heading(format!("{} · {}", metric.to_uppercase(), clock).into());
-        overlay.set_note(note);
+        let metric = self.overlay_metric();
+        let (rows, note) = self.ranking(metric);
+        sync(&self.overlay_bars, rows);
+        let clock = self.with_meter(|meter| meter.get_clock());
+        let name = t(language, if metric == Metric::Healing { "Healing" } else { "Damage" });
+        overlay.set_heading(format!("{} · {}", name.to_uppercase(), clock).into());
+        overlay.set_note(note.into());
         overlay.set_empty(t(language, "No fight yet").into());
         overlay.set_pinned(self.overlay_pinned);
-        overlay.set_can_copy(self.record.snapshot.as_ref().is_some_and(|snapshot| !contributions(snapshot, self.metric).is_empty()));
+        overlay.set_healing(metric == Metric::Healing);
+        let look = self.overlay_look;
+        let shown = OverlayLook { background: look.background, bars: look.bars, texts: look.texts, font: look.font };
+        if overlay.get_look() != shown {
+            overlay.set_look(shown);
+        }
+        overlay.set_labels(OverlayLabels {
+            metric: t(language, if metric == Metric::Healing { "Show damage" } else { "Show healing" }).into(),
+            settings: t(language, "Overlay settings").into(),
+            background: t(language, "Background").into(),
+            bars: t(language, "Bars").into(),
+            texts: t(language, "Texts").into(),
+            font: t(language, "Font").into(),
+            reset: t(language, "Reset to default").into(),
+        });
+        overlay.set_can_copy(self.record.snapshot.as_ref().is_some_and(|snapshot| !contributions(snapshot, metric).is_empty()));
         overlay.set_pin_label(t(language, if self.overlay_pinned { "Unlock position" } else { "Lock in place" }).into());
         overlay.set_copy_label(t(language, "Copy ranking as text").into());
         overlay.set_close_label(t(language, "Close overlay").into());

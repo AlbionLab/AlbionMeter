@@ -1,6 +1,6 @@
 //! SessionCompactor.cs: turns the meter's snapshots into the smallest delta the site needs, remembering what it sent.
 
-use crate::protocol::{DungeonInfo, Entry, FloorInfo, PlayerInfo, SessionDelta, Snap, SourceKey};
+use crate::protocol::{DungeonInfo, Entry, FloorInfo, Period, PlayerInfo, SessionDelta, Snap, SourceKey};
 use indexmap::IndexMap;
 use meter_store::DateTimeOffset;
 use std::collections::hash_map::DefaultHasher;
@@ -16,6 +16,8 @@ pub struct SourceMember {
     pub color: String,
     pub membership: String,
     pub weapon_id: Option<String>,
+    /// When the member was in the party, in seconds of the snapshot (see [`Snap::periods`]).
+    pub periods: Option<Vec<Period>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,6 +121,8 @@ pub struct SessionCompactor {
     reset: bool,
     /// Whether the site takes ability keys (it listed the feature when the session was created).
     abilities: bool,
+    /// Whether the site takes the players' party periods (the "periods" feature).
+    periods: bool,
 }
 
 impl Default for SessionCompactor {
@@ -138,6 +142,7 @@ impl Default for SessionCompactor {
             seq: 0,
             reset: true,
             abilities: false,
+            periods: false,
         }
     }
 }
@@ -150,6 +155,12 @@ impl SessionCompactor {
     /// A compactor for a site that takes ability keys (see [`crate::protocol::FEATURE_ABILITIES`]).
     pub fn with_abilities(abilities: bool) -> Self {
         Self { abilities, ..Self::default() }
+    }
+
+    /// A compactor for a site that takes the extensions it listed (see [`crate::protocol::FEATURE_ABILITIES`] and
+    /// [`crate::protocol::FEATURE_PERIODS`]).
+    pub fn with_features(abilities: bool, periods: bool) -> Self {
+        Self { abilities, periods, ..Self::default() }
     }
 
     /// The next delta sends everything again (after a reconnect or a failed publish).
@@ -372,13 +383,27 @@ impl SessionCompactor {
         self.seconds_sent.insert(snap.id.clone(), sent);
         let members: Vec<String> = snap.members.iter().map(|member| member.id.clone()).collect();
         let membership: IndexMap<String, String> = snap.members.iter().filter(|member| member.membership != "active").map(|member| (member.id.clone(), member.membership.clone())).collect();
+        // Only who did not spend the whole snap in the party, to a tenth of a second: the rest is implied by `members`.
+        let periods: IndexMap<String, Vec<Period>> = if self.periods {
+            snap.members
+                .iter()
+                .filter_map(|member| {
+                    let periods = member.periods.as_ref()?;
+                    let whole = matches!(periods.as_slice(), [(start, None)] if *start < 0.05);
+                    (!periods.is_empty() && !whole).then(|| (member.id.clone(), periods.iter().map(|(start, end)| (tenth(*start), end.map(tenth))).collect()))
+                })
+                .collect()
+        } else {
+            IndexMap::new()
+        };
         let header = format!(
-            "{:.1};{};{};{};{}",
+            "{:.1};{};{};{};{};{}",
             snap.elapsed,
             snap.status,
             snap.events,
             members.join(","),
-            membership.iter().map(|(id, state)| format!("{id}={state}")).collect::<Vec<_>>().join(",")
+            membership.iter().map(|(id, state)| format!("{id}={state}")).collect::<Vec<_>>().join(","),
+            periods.iter().map(|(id, list)| format!("{id}={list:?}")).collect::<Vec<_>>().join(",")
         );
         let header_changed = self.snaps_sent.get(&snap.id) != Some(&header);
         if !full && seconds.is_none() && !header_changed {
@@ -394,7 +419,12 @@ impl SessionCompactor {
             events: snap.events,
             members: whole.then_some(members),
             membership: whole.then_some(membership),
+            periods: (whole && self.periods).then_some(periods),
             sec: seconds,
         })
     }
+}
+
+fn tenth(value: f64) -> f64 {
+    (value * 10.0).round() / 10.0
 }

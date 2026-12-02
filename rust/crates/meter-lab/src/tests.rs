@@ -207,6 +207,7 @@ fn live_record(status: &str) -> CombatSnapshot {
             damage_share: 100.0,
             healing_share: 0.0,
             membership: "active".into(),
+            periods: None,
         }],
         timeline: vec![Arc::new(point)],
         full: true,

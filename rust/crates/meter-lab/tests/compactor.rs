@@ -9,7 +9,7 @@ fn fixture(name: &str) -> Value {
 }
 
 fn member(id: &str, name: &str, membership: &str) -> SourceMember {
-    SourceMember { id: id.into(), name: name.into(), weapon: "Great Hammer".into(), family: "hammer".into(), color: "#aabbcc".into(), membership: membership.into(), weapon_id: Some("T6_2H_HAMMER".into()) }
+    SourceMember { id: id.into(), name: name.into(), weapon: "Great Hammer".into(), family: "hammer".into(), color: "#aabbcc".into(), membership: membership.into(), weapon_id: Some("T6_2H_HAMMER".into()), periods: None }
 }
 
 fn amounts(values: &[(&str, f64)]) -> Vec<(String, f64)> {
@@ -152,8 +152,31 @@ fn ability_keys_are_sent_only_to_a_site_that_takes_them() {
 }
 
 #[test]
+fn party_periods_are_sent_only_to_a_site_that_takes_them() {
+    let t0 = DateTimeOffset::default();
+    // "a" was there all along, "b" joined at 4.04 s and left at 9.96 s: only "b" is listed, to a tenth of a second.
+    let party = [
+        SourceMember { periods: Some(vec![(0.0, None)]), ..member("a", "Alpha", "active") },
+        SourceMember { periods: Some(vec![(4.04, Some(9.96))]), ..member("b", "Beta", "left") },
+    ];
+    let snapshot = record(t0, 12.0, "running", &party, vec![second(0, 100.0, 20.0, false)]);
+    let periods = SessionCompactor::with_features(false, true).next("running", t0, Some("a"), &snapshot, &[], &[], None).unwrap().snaps.unwrap()["rec"].periods.clone().unwrap();
+    assert_eq!(periods.len(), 1);
+    assert_eq!(periods["b"], vec![(4.0, Some(10.0))]);
+    let text = meter_store::json::to_string(&periods).unwrap();
+    assert_eq!(text, r#"{"b":[[4,10]]}"#);
+    assert!(SessionCompactor::with_abilities(false).next("running", t0, Some("a"), &snapshot, &[], &[], None).unwrap().snaps.unwrap()["rec"].periods.is_none());
+    // A change of periods alone sends the snap's header again.
+    let mut compactor = SessionCompactor::with_features(false, true);
+    compactor.next("running", t0, Some("a"), &snapshot, &[], &[], None).unwrap();
+    let back = [party[0].clone(), SourceMember { periods: Some(vec![(4.0, Some(10.0)), (11.0, None)]), ..member("b", "Beta", "active") }];
+    let again = compactor.next("running", t0, Some("a"), &record(t0, 12.0, "running", &back, vec![]), &[], &[], None).unwrap();
+    assert_eq!(again.snaps.unwrap()["rec"].periods.as_ref().unwrap()["b"], vec![(4.0, Some(10.0)), (11.0, None)]);
+}
+
+#[test]
 fn suggested_titles_match_the_csharp_ones() {
-    let player = |id: &str, name: &str, family: &str| SourceMember { id: id.into(), name: name.into(), weapon: "Weapon".into(), family: family.into(), color: "#ffffff".into(), membership: "active".into(), weapon_id: None };
+    let player = |id: &str, name: &str, family: &str| SourceMember { id: id.into(), name: name.into(), weapon: "Weapon".into(), family: family.into(), color: "#ffffff".into(), membership: "active".into(), weapon_id: None, periods: None };
     let record = |members: Vec<SourceMember>| SourceSnapshot { id: "r".into(), started_at: DateTimeOffset::default(), elapsed: 60.0, status: "running".into(), events: 1, members, weapons: vec![], items: vec![], abilities: vec![], timeline: vec![] };
     let run = |name: &str, entrance: Option<&str>| SourceDungeon { id: name.into(), name: name.into(), started_at: DateTimeOffset::default(), status: "running".into(), entrance: entrance.map(Into::into), floors: vec![] };
     let party: Vec<SourceMember> = (1..=18).map(|index| player(&format!("p{index}"), &format!("Player{index}"), "Holy Staff")).collect();

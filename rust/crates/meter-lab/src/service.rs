@@ -192,6 +192,8 @@ struct State {
     published_start: Option<DateTimeOffset>,
     /// The site listed "abilities" among its features when the session was created: its keys are sent.
     site_abilities: bool,
+    /// The site listed "periods": when each player was in the party is sent.
+    site_periods: bool,
 }
 
 struct Inner {
@@ -667,7 +669,7 @@ impl AlbionLabService {
             state.finished_record = state.record_id.take();
             state.session = None;
             state.last_published = None;
-            state.compactor = SessionCompactor::with_abilities(state.site_abilities);
+            state.compactor = SessionCompactor::with_features(state.site_abilities, state.site_periods);
         }
         self.send_pending_finish().await
     }
@@ -737,8 +739,10 @@ impl AlbionLabService {
         state.failed_creates = 0;
         state.next_create = DateTimeOffset::default();
         // A site from before the ability keys lists no features and refuses a key type it does not know.
-        state.site_abilities = body.get("features").and_then(Value::as_array).is_some_and(|features| features.iter().any(|feature| feature.as_str() == Some(protocol::FEATURE_ABILITIES)));
-        state.compactor = SessionCompactor::with_abilities(state.site_abilities);
+        let listed = |name: &str| body.get("features").and_then(Value::as_array).is_some_and(|features| features.iter().any(|feature| feature.as_str() == Some(name)));
+        state.site_abilities = listed(protocol::FEATURE_ABILITIES);
+        state.site_periods = listed(protocol::FEATURE_PERIODS);
+        state.compactor = SessionCompactor::with_features(state.site_abilities, state.site_periods);
         state.session = Some(LabSession {
             id: text(&body, "id"),
             url: text(&body, "url"),
@@ -899,6 +903,7 @@ impl AlbionLabService {
             family,
             color: player.color.clone(),
             membership: if matches!(membership, "left" | "unconfirmed") { membership.into() } else { "active".into() },
+            periods: player.periods.clone(),
         }
     }
 

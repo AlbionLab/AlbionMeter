@@ -143,6 +143,10 @@ pub struct PlayerStats {
     pub damage_share: f64,
     pub healing_share: f64,
     pub membership: String,
+    /// When the player was in the party, in seconds of this record: (joined, left, or None while still in). Sent to
+    /// AlbionLab; left out of the saved history, whose JSON stays what the C# server wrote.
+    #[serde(skip)]
+    pub periods: Option<Vec<(f64, Option<f64>)>>,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -1026,6 +1030,7 @@ impl CombatEngine {
                         damage_share: if total_damage > 0.0 { damage / total_damage * 100.0 } else { 0.0 },
                         healing_share: if total_healing > 0.0 { healing / total_healing * 100.0 } else { 0.0 },
                         membership: "active".into(),
+                        periods: self.membership.get(&m.id).cloned(),
                     },
                 )
             })

@@ -57,6 +57,11 @@ pub struct SourceKey {
 
 /// The protocol extensions this meter can send, each only to a site whose session answer lists it.
 pub const FEATURE_ABILITIES: &str = "abilities";
+/// When each player was in the party ([`Snap::periods`]), for marking joins and leaves on the site's timeline.
+pub const FEATURE_PERIODS: &str = "periods";
+
+/// A stretch of a snap a player spent in the party: [joined, left], left null while still in.
+pub type Period = (f64, Option<f64>);
 
 /// An entry of a second: [key index, damage, healing].
 pub type Entry = [f64; 3];
@@ -74,6 +79,10 @@ pub struct Snap {
     pub members: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub membership: Option<IndexMap<String, String>>,
+    /// The "periods" feature: player id → the stretches of this snap spent in the party, in its seconds, for the players
+    /// who did not spend all of it there (joined late, left, came back).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub periods: Option<IndexMap<String, Vec<Period>>>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub sec: Option<BTreeMap<i32, Vec<Entry>>>,
 }

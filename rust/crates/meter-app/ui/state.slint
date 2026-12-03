@@ -50,6 +50,9 @@ export global Shell {
     // Kept above other windows (the game), where the system lets an app ask for it (Windows, X11; not Wayland).
     in property <bool> pinned;
     in property <bool> can-pin;
+    // The window's soft edge: "rounded" (corners and a border drawn see-through, Wayland), "square" (a drawn border, X11)
+    // or "native" (the system's own border and corners, Windows; nothing drawn).
+    in property <string> frame: "native";
     in property <bool> journal-enabled;
     // Closing the window leaves the meter running in the tray (only offered where a tray icon exists).
     in property <bool> background;

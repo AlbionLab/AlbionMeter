@@ -31,7 +31,8 @@ export component AppWindow inherits Window {
     min-height: 560px;
     preferred-width: 1280px;
     preferred-height: 820px;
-    background: Theme.bg;
+    private property <bool> rounded: Shell.frame == "rounded" && !Shell.maximized;
+    background: Shell.frame == "rounded" ? transparent : Theme.bg;
     default-font-family: Theme.sans;
     default-font-size: 13px;
     private property <string> view: Shell.view;
@@ -43,45 +44,57 @@ export component AppWindow inherits Window {
     changed width => { Shell.window-width = self.width; }
     changed height => { Shell.window-height = self.height; }
     clip := TextInput { x: 0; y: 0; width: 1px; height: 1px; opacity: 0; text: root.clipboard; single-line: false; enabled: false; }
-    VerticalLayout {
-        Header { }
-        if loading: AppLoading { vertical-stretch: 1; }
-        if !loading && Shell.view != "journal": scroll := ScrollView {
-            vertical-stretch: 1;
-            content-width: self.visible-width;
-            content-height: content.preferred-height;
-            content-y <=> Shell.scroll-y;
-            content := VerticalLayout {
-                width: scroll.visible-width;
+    // Everything inside the window's edge: clipped to its rounded corners where they are drawn.
+    Rectangle {
+        border-radius: rounded ? 10px : 0px;
+        clip: rounded;
+        background: Theme.bg;
+        VerticalLayout {
+            Header { }
+            if loading: AppLoading { vertical-stretch: 1; }
+            if !loading && Shell.view != "journal": scroll := ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: content.preferred-height;
+                content-y <=> Shell.scroll-y;
+                content := VerticalLayout {
+                    width: scroll.visible-width;
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 18px;
+                    padding-bottom: 40px;
+                    spacing: 14px;
+                    alignment: start;
+                    if Shell.error != "": Banner { text: Shell.error; action: T.s("Dismiss"); act => { Shell.dismiss-error(); } }
+                    if Shell.view != "capture" && (MeterState.notice-failed || MeterState.notice-pending != ""): CaptureNotice { open-capture => { Shell.open("capture"); } }
+                    if Shell.view == "meter": MeterView { }
+                    if Shell.view == "capture": CaptureView { }
+                    if Shell.view == "game": GameView { }
+                }
+            }
+            if !loading && Shell.view == "journal": VerticalLayout {
+                vertical-stretch: 1;
                 padding-left: 20px;
                 padding-right: 20px;
                 padding-top: 18px;
-                padding-bottom: 40px;
+                padding-bottom: 18px;
                 spacing: 14px;
-                alignment: start;
                 if Shell.error != "": Banner { text: Shell.error; action: T.s("Dismiss"); act => { Shell.dismiss-error(); } }
-                if Shell.view != "capture" && (MeterState.notice-failed || MeterState.notice-pending != ""): CaptureNotice { open-capture => { Shell.open("capture"); } }
-                if Shell.view == "meter": MeterView { }
-                if Shell.view == "capture": CaptureView { }
-                if Shell.view == "game": GameView { }
+                if MeterState.notice-failed || MeterState.notice-pending != "": CaptureNotice { open-capture => { Shell.open("capture"); } }
+                JournalView { vertical-stretch: 1; }
             }
         }
-        if !loading && Shell.view == "journal": VerticalLayout {
-            vertical-stretch: 1;
-            padding-left: 20px;
-            padding-right: 20px;
-            padding-top: 18px;
-            padding-bottom: 18px;
-            spacing: 14px;
-            if Shell.error != "": Banner { text: Shell.error; action: T.s("Dismiss"); act => { Shell.dismiss-error(); } }
-            if MeterState.notice-failed || MeterState.notice-pending != "": CaptureNotice { open-capture => { Shell.open("capture"); } }
-            JournalView { vertical-stretch: 1; }
+        UpdateToast {
+            x: root.width - self.width - 20px;
+            y: root.height - self.height - 20px;
         }
+        if MeterState.confirm != "": ConfirmModal { width: root.width; height: root.height; }
     }
-    UpdateToast {
-        x: root.width - self.width - 20px;
-        y: root.height - self.height - 20px;
+    // A soft border around the window (the system draws its own on Windows), gone while it is maximized.
+    if Shell.frame != "native" && !Shell.maximized: Rectangle {
+        border-radius: rounded ? 10px : 0px;
+        border-width: 1px;
+        border-color: #ffffff1f;
     }
-    if MeterState.confirm != "": ConfirmModal { width: root.width; height: root.height; }
     if !Shell.maximized: ResizeEdges { width: root.width; height: root.height; }
 }

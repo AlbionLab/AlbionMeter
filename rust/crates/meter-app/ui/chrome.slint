@@ -4,58 +4,61 @@ import { T } from "i18n.slint";
 import { Shell } from "state.slint";
 import { Button, Segmented, SegButton, Spinner } from "widgets.slint";
 
-// web/src/DesktopChrome.tsx WindowControls: minimize, maximize/restore and close, the full height of the bar.
+// The window controls: pin, minimize, maximize/restore and close as small rounded buttons at the end of the bar, lit
+// on hover (close in a soft red) rather than full-height blocks.
 component WindowButton {
     in property <bool> close;
-    in property <length> w: 46px;
     in property <string> label;
     callback clicked();
     accessible-role: button;
     accessible-label: label;
     accessible-action-default => { clicked(); }
-    width: w;
+    width: 30px;
+    height: 30px;
     Rectangle {
-        background: touch.has-hover ? (close ? #e81123 : #ffffff10) : transparent;
-        animate background { duration: 150ms; }
+        border-radius: 7px;
+        background: touch.pressed ? (close ? Theme.bad.with-alpha(0.32) : #ffffff1f) : touch.has-hover ? (close ? Theme.bad.with-alpha(0.2) : #ffffff12) : transparent;
+        animate background { duration: 120ms; }
     }
     @children
-    touch := TouchArea { clicked => { root.clicked(); } }
-    out property <color> ink: touch.has-hover ? (close ? #fff : Theme.text) : Theme.muted;
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    out property <color> ink: touch.has-hover ? (close ? Theme.bad : Theme.text) : Theme.muted;
 }
 
 export component WindowControls inherits HorizontalLayout {
-    in property <bool> narrow;
     in property <bool> can-maximize: true;
+    spacing: 2px;
+    horizontal-stretch: 0;
     if Shell.can-pin: pin := WindowButton {
+        y: (parent.height - self.height) / 2;
         label: T.s(Shell.pinned ? "Stop keeping on top" : "Keep on top of the game");
-        w: narrow ? 40px : 46px;
         clicked => { Shell.window-action("pin"); }
         Path {
             // A push pin (lucide "pin"), filled while the window is kept on top.
-            width: 14px; height: 14px; viewbox-width: 24; viewbox-height: 24;
+            width: 13px; height: 13px; viewbox-width: 24; viewbox-height: 24;
             commands: "M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z";
             stroke: Shell.pinned ? Theme.accent : pin.ink; stroke-width: 1.5px; fill: Shell.pinned ? Theme.accent : transparent;
         }
     }
     min := WindowButton {
+        y: (parent.height - self.height) / 2;
         label: T.s("Minimize");
-        w: narrow ? 40px : 46px;
         clicked => { Shell.window-action("minimize"); }
-        Path { width: 10px; height: 10px; viewbox-width: 10; viewbox-height: 10; commands: "M0 5h10"; stroke: min.ink; stroke-width: 1px; }
+        Path { width: 10px; height: 10px; viewbox-width: 10; viewbox-height: 10; commands: "M1 5h8"; stroke: min.ink; stroke-width: 1.2px; stroke-line-cap: round; }
     }
     if can-maximize: max := WindowButton {
+        y: (parent.height - self.height) / 2;
         label: T.s(Shell.maximized ? "Restore" : "Maximize");
-        w: narrow ? 40px : 46px;
         clicked => { Shell.window-action("maximize"); }
-        if Shell.maximized: Path { width: 10px; height: 10px; viewbox-width: 10; viewbox-height: 10; commands: "M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z"; stroke: max.ink; stroke-width: 1px; fill: transparent; }
-        if !Shell.maximized: Path { width: 10px; height: 10px; viewbox-width: 10; viewbox-height: 10; commands: "M.5 .5h9v9h-9z"; stroke: max.ink; stroke-width: 1px; fill: transparent; }
+        if Shell.maximized: Path { width: 10px; height: 10px; viewbox-width: 10; viewbox-height: 10; commands: "M3 3V1.5A.5.5 0 0 1 3.5 1h5a.5.5 0 0 1 .5.5v5a.5.5 0 0 1-.5.5H7M1.5 3h5a.5.5 0 0 1 .5.5v5a.5.5 0 0 1-.5.5h-5a.5.5 0 0 1-.5-.5v-5a.5.5 0 0 1 .5-.5z"; stroke: max.ink; stroke-width: 1.1px; fill: transparent; }
+        if !Shell.maximized: Path { width: 10px; height: 10px; viewbox-width: 10; viewbox-height: 10; commands: "M2.5 1h5A1.5 1.5 0 0 1 9 2.5v5A1.5 1.5 0 0 1 7.5 9h-5A1.5 1.5 0 0 1 1 7.5v-5A1.5 1.5 0 0 1 2.5 1z"; stroke: max.ink; stroke-width: 1.1px; fill: transparent; }
     }
     close := WindowButton {
+        y: (parent.height - self.height) / 2;
         close: true;
         label: T.s("Close");
-        w: narrow ? 40px : 46px;
         clicked => { Shell.window-action("close"); }
-        Path { width: 10px; height: 10px; viewbox-width: 10; viewbox-height: 10; commands: "M0 0l10 10M10 0L0 10"; stroke: close.ink; stroke-width: 1.1px; }
+        Path { width: 9px; height: 9px; viewbox-width: 10; viewbox-height: 10; commands: "M1 1l8 8M9 1L1 9"; stroke: close.ink; stroke-width: 1.3px; stroke-line-cap: round; }
     }
 }
 
@@ -77,6 +80,7 @@ export component Header inherits Rectangle {
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
     HorizontalLayout {
         padding-left: 20px;
+        padding-right: 10px;
         spacing: 16px;
         HorizontalLayout {
             spacing: 10px;

@@ -204,6 +204,11 @@ fn main() -> Result<(), slint::PlatformError> {
     shell.set_journal_enabled(true);
     let _ = options.journal;
     shell.set_can_pin(desktop::can_pin());
+    // The fixture screenshots keep the plain window (`native`: no edge drawn) to compare with the web app's.
+    if options.screen.is_none() && options.screenshots.is_none() {
+        shell.set_frame(desktop::frame().into());
+        desktop::native_frame_soon(&app);
+    }
     if let Some(view) = &options.view {
         shell.set_view(view.as_str().into());
     }

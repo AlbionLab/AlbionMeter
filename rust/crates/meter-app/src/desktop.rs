@@ -291,6 +291,39 @@ pub fn keep_on_screen_soon<C: slint::ComponentHandle + 'static>(component: &C) {
     });
 }
 
+/// How the frameless windows get a soft edge (`Shell.frame`): rounded corners and a border drawn by the app where it can
+/// draw see-through pixels (Wayland), the system's own border, shadow and rounded corners on Windows, and a drawn
+/// square border elsewhere (X11).
+pub fn frame() -> &'static str {
+    if wayland() {
+        "rounded"
+    } else if cfg!(windows) {
+        "native"
+    } else {
+        "square"
+    }
+}
+
+/// Windows: the system's thin border and shadow on a window without a frame, with rounded corners on Windows 11 (once
+/// the window exists, at the event loop's next turn).
+pub fn native_frame_soon<C: slint::ComponentHandle + 'static>(component: &C) {
+    #[cfg(windows)]
+    {
+        let weak = component.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(100), move || {
+            use slint::winit_030::WinitWindowAccessor;
+            use slint::winit_030::winit::platform::windows::{CornerPreference, WindowExtWindows};
+            if let Some(component) = weak.upgrade() {
+                component.window().with_winit_window(|winit| {
+                    winit.set_undecorated_shadow(true);
+                    winit.set_corner_preference(CornerPreference::Round);
+                });
+            }
+        });
+    }
+    let _ = component;
+}
+
 pub fn can_pin() -> bool {
     !wayland()
 }

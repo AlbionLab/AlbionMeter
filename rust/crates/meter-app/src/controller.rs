@@ -871,13 +871,6 @@ impl Controller {
             meter.set_total_note(note.into());
             meter.set_scope(self.scope.as_str().into());
             meter.set_floor(self.floor.map_or(0, |floor| floor as i32));
-            let options: Vec<SelectOption> = floors
-                .iter()
-                .map(|floor| SelectOption { value: floor.number.to_string().into(), label: format!("{} · {}", floor.label, floor.note).into(), ..Default::default() })
-                .collect();
-            let position = self.floor.and_then(|number| floors.iter().position(|floor| floor.number == number as i32)).map_or(-1, |position| position as i32);
-            meter.set_floor_options(ModelRc::new(VecModel::from(options)));
-            meter.set_floor_position(position);
             meter.set_floors(ModelRc::new(VecModel::from(floors)));
             meter.set_runs(ModelRc::new(VecModel::from(runs)));
             meter.set_run_index(run_index);

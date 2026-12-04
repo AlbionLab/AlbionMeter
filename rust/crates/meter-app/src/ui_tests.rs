@@ -590,8 +590,6 @@ fn the_meter_counts_the_dungeon_run_by_default_and_one_floor_on_request() {
     let ranked = meter.get_bars().row_count();
     ui.click("Floor 2");
     assert_eq!(meter.get_floor(), 2);
-    assert_eq!(meter.get_floor_position(), 1, "where the floor is in the +N floors list");
-    assert_eq!(meter.get_floor_options().row_count(), 2);
     assert_ne!(leader(), session_leader, "the second floor has not the session's leader");
     assert_eq!(meter.get_bars().row_count(), ranked - 1);
     // Copy follows what is shown.

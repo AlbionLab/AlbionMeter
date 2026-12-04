@@ -95,9 +95,6 @@ export global MeterState {
     in property <string> scope: "dungeon";
     in property <int> floor;
     in property <[FloorChip]> floors;
-    // The same floors for the "+N floors" list, and where the chosen floor is among them (-1: every floor).
-    in property <[SelectOption]> floor-options;
-    in property <int> floor-position: -1;
     // The record's runs when it has several: the current one (followed from run to run) first, then each run, newest
     // first; `run-index` is the one shown.
     in property <[SelectOption]> runs;

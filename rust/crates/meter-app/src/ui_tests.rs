@@ -583,25 +583,42 @@ fn the_meter_counts_the_dungeon_run_by_default_and_one_floor_on_request() {
     let session_leader = leader();
     assert_eq!(meter.get_scope(), "dungeon");
     assert_eq!(meter.get_scope_note(), "No dungeon yet: showing the session");
-    ui.controller.borrow_mut().handle(FeedEvent::LiveRun(Some(run(&ui, "run-1"))));
+    ui.controller.borrow_mut().handle(FeedEvent::LiveRuns(Arc::new(vec![run(&ui, "run-1")])));
     mock_elapsed_time(Duration::from_millis(16));
     assert!(meter.get_scope_note().starts_with("Expedition · "));
     assert_eq!(meter.get_floors().row_count(), 2);
     let ranked = meter.get_bars().row_count();
     ui.click("Floor 2");
     assert_eq!(meter.get_floor(), 2);
+    assert_eq!(meter.get_floor_position(), 1, "where the floor is in the +N floors list");
+    assert_eq!(meter.get_floor_options().row_count(), 2);
     assert_ne!(leader(), session_leader, "the second floor has not the session's leader");
     assert_eq!(meter.get_bars().row_count(), ranked - 1);
     // Copy follows what is shown.
-    ui.controller.borrow_mut().handle(FeedEvent::LiveRun(Some(run(&ui, "run-1"))));
+    ui.controller.borrow_mut().handle(FeedEvent::LiveRuns(Arc::new(vec![run(&ui, "run-1")])));
     assert_eq!(meter.get_floor(), 2, "the same run keeps its floor");
     ui.click("All floors");
     assert_eq!(meter.get_floor(), 0);
     assert_eq!(leader(), session_leader);
     ui.click("Floor 1");
     assert_eq!(meter.get_bars().row_count(), 1);
-    ui.controller.borrow_mut().handle(FeedEvent::LiveRun(Some(run(&ui, "run-2"))));
+    let both = Arc::new(vec![run(&ui, "run-1"), run(&ui, "run-2")]);
+    ui.controller.borrow_mut().handle(FeedEvent::LiveRuns(both.clone()));
     assert_eq!(meter.get_floor(), 0, "a new run shows every floor");
+    // The session's runs: the current one first, then each run, newest first.
+    let runs = meter.get_runs();
+    assert_eq!(runs.row_count(), 3);
+    assert!(runs.row_data(0).unwrap().label.starts_with("Current dungeon · #2 Expedition"));
+    assert_eq!(runs.row_data(2).unwrap().value, "run-1");
+    assert_eq!(meter.get_run_index(), 0);
+    meter.invoke_floor_changed(1);
+    meter.invoke_run_changed("run-1".into());
+    assert_eq!(meter.get_run_index(), 2);
+    assert_eq!(meter.get_floor(), 0, "another run shows every floor");
+    ui.controller.borrow_mut().handle(FeedEvent::LiveRuns(both.clone()));
+    assert_eq!(meter.get_run_index(), 2, "a picked run stays picked while the runs update");
+    meter.invoke_run_changed("".into());
+    assert_eq!(meter.get_run_index(), 0);
     ui.click("Session");
     assert_eq!(meter.get_scope(), "session");
     assert_eq!(meter.get_floors().row_count(), 0);
@@ -611,7 +628,7 @@ fn the_meter_counts_the_dungeon_run_by_default_and_one_floor_on_request() {
 #[test]
 fn the_overlay_counts_the_dungeon_the_current_floor_or_the_session() {
     let ui = start("meter-damage", Language::En);
-    ui.controller.borrow_mut().handle(FeedEvent::LiveRun(Some(run(&ui, "run-1"))));
+    ui.controller.borrow_mut().handle(FeedEvent::LiveRuns(Arc::new(vec![run(&ui, "run-1")])));
     ui.click("Overlay");
     let overlay = ui.controller.borrow().overlay().expect("the overlay window was made");
     let find = |label: &str| ElementHandle::find_by_accessible_label(&overlay, label).next().unwrap_or_else(|| panic!("no overlay control labelled {label:?}"));

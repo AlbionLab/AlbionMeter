@@ -480,8 +480,18 @@ pub fn screen(path: &Path, name: &str) -> Result<Screen, String> {
         if let Some(run) = root.get("dungeon").filter(|value| value.is_object()).and_then(|value| dungeon(value, &lookup)) {
             let run = Arc::new(run);
             // The run as the one being recorded, for the meter's dungeon and floor views.
-            if root.get("ui").and_then(|ui| ui.get("liveRun")).and_then(Value::as_bool) == Some(true) {
-                events.push(FeedEvent::LiveRun(Some(run.clone())));
+            // `true`, or how many runs the record has (the earlier ones are copies of it).
+            let live = root.get("ui").and_then(|ui| ui.get("liveRun")).and_then(|value| value.as_u64().or(value.as_bool().map(u64::from))).unwrap_or(0);
+            if live > 0 {
+                let runs = (1..live)
+                    .map(|index| {
+                        let mut earlier = (*run).clone();
+                        earlier.summary.id = format!("{}-{index}", earlier.summary.id).into();
+                        Arc::new(earlier)
+                    })
+                    .chain(std::iter::once(run.clone()))
+                    .collect();
+                events.push(FeedEvent::LiveRuns(Arc::new(runs)));
             }
             events.push(FeedEvent::Dungeon(run));
         }

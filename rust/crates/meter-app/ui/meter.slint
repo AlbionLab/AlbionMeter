@@ -532,21 +532,27 @@ component FloorButton {
     in property <string> note;
     in property <float> share: -1;
     in property <bool> active;
+    // Hidden when the row has no room for it (it is then in the "+N floors" list), taking no width; the space before
+    // a chip is its own, so hidden ones leave no gaps.
+    in property <bool> shown: true;
     callback clicked();
     accessible-role: button;
     accessible-label: label;
     accessible-checked: active;
     accessible-action-default => { clicked(); }
+    visible: shown;
     height: 30px;
-    width: content.preferred-width + 24px;
+    width: shown ? content.preferred-width + 32px : 0px;
     Rectangle {
+        x: 8px;
+        width: parent.width - 8px;
         border-radius: 15px;
         border-width: 1px;
         border-color: active ? Theme.accent : touch.has-hover ? Theme.border-hover : Theme.border;
         background: active ? Theme.accent : touch.has-hover ? Theme.hover : Theme.surface-2;
     }
     content := HorizontalLayout {
-        x: 12px;
+        x: 20px;
         width: self.preferred-width;
         spacing: 6px;
         Text { text: label; color: active ? Theme.accent-ink : Theme.text; font-size: 12px; font-weight: 600; vertical-alignment: center; }
@@ -554,9 +560,9 @@ component FloorButton {
         if share >= 0: Text { text: round(share * 100) + "%"; color: active ? Theme.accent-ink : Theme.accent; font-family: Theme.mono; font-size: 11px; font-weight: 700; vertical-alignment: center; }
     }
     if share >= 0: Rectangle {
-        x: 14px;
+        x: 22px;
         y: parent.height - 4px;
-        width: (parent.width - 28px) * share;
+        width: (parent.width - 36px) * share;
         height: 2px;
         border-radius: 1px;
         background: active ? Theme.accent-ink.with-alpha(0.45) : Theme.accent;
@@ -567,6 +573,13 @@ component FloorButton {
 // Under the ranking's heading: what it counts (the run and its time, or the session) and, in a run of several floors,
 // one floor or all of them.
 component ScopeBar {
+    // Floors are chips while they fit; past that the newest ones stay chips (the floor the player is on, and the last
+    // ones) and every floor is in a "+N floors" list at the end. Chips are about 190 px.
+    private property <length> chip: 196px;
+    private property <length> room: root.width - 70px - (MeterState.runs.length > 0 ? 340px : 230px) - 150px;
+    private property <bool> overflow: MeterState.floors.length * chip > room;
+    private property <int> visible-floors: overflow ? max(1, floor((room - 150px) / chip)) : MeterState.floors.length;
+    private property <int> first-shown: MeterState.floors.length - visible-floors;
     min-height: row.preferred-height + 1px;
     row := HorizontalLayout {
         padding-left: 16px;
@@ -576,19 +589,41 @@ component ScopeBar {
         spacing: 8px;
         alignment: start;
         Icon { d: Icons.layers; size: 14px; color: Theme.muted; y: (parent.height - 14px) / 2; }
-        Text { text: MeterState.scope-note; color: Theme.text-2; font-size: 12px; vertical-alignment: center; }
-        if MeterState.floors.length > 0: Rectangle { width: 1px; height: 18px; y: (parent.height - 18px) / 2; background: Theme.border; }
-        if MeterState.floors.length > 0: FloorButton {
-            label: T.s("All floors");
-            active: MeterState.floor == 0;
-            clicked => { MeterState.floor-changed(0); }
+        if MeterState.runs.length == 0: Text { text: MeterState.scope-note; color: Theme.text-2; font-size: 12px; vertical-alignment: center; }
+        // Every dungeon of the session until it ends or is reset; the current one by default.
+        if MeterState.runs.length > 0: Select {
+            width: 340px;
+            label: T.s("Dungeon run");
+            options: MeterState.runs;
+            selected: MeterState.run-index;
+            changed(value) => { MeterState.run-changed(value); }
         }
-        for floor in MeterState.floors: FloorButton {
-            label: floor.label;
-            note: floor.note;
-            share: floor.share;
-            active: MeterState.floor == floor.number;
-            clicked => { MeterState.floor-changed(floor.number); }
+        if MeterState.floors.length > 0: Rectangle { width: 1px; height: 18px; y: (parent.height - 18px) / 2; background: Theme.border; }
+        if MeterState.floors.length > 0: HorizontalLayout {
+            spacing: 0px;
+            FloorButton {
+                label: T.s("All floors");
+                active: MeterState.floor == 0;
+                clicked => { MeterState.floor-changed(0); }
+            }
+            for floor[index] in MeterState.floors: FloorButton {
+                shown: index >= first-shown;
+                label: floor.label;
+                note: floor.note;
+                share: floor.share;
+                active: MeterState.floor == floor.number;
+                clicked => { MeterState.floor-changed(floor.number); }
+            }
+        }
+        // The chosen floor shows here when it is one of the hidden ones.
+        if overflow: Select {
+            y: (parent.height - self.height) / 2;
+            width: 150px;
+            label: T.s("Floor");
+            options: MeterState.floor-options;
+            selected: MeterState.floor-position < first-shown ? MeterState.floor-position : -1;
+            placeholder: T.f("+{n} floors", "n", first-shown);
+            changed(value) => { MeterState.floor-changed(round(value.to-float())); }
         }
     }
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }

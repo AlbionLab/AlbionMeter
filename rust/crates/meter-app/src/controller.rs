@@ -183,10 +183,14 @@ pub struct Controller {
     metric: Metric,
     record: Record,
     /// What the meter counts (the dungeon run by default, so a player who just joined is not compared with a whole
-    /// session), the floor picked in the run (`None`: every floor), and the run the player is in or last was in.
+    /// session), the runs of the record (the last one is the one the player is in), the run picked among them (`None`:
+    /// the last one, followed from run to run), the floor picked in it (`None`: every floor), and the run shown, whose
+    /// change shows every floor again.
     scope: desktop::Scope,
+    live_runs: Arc<Vec<Arc<DungeonRun>>>,
+    chosen_run: Option<Arc<str>>,
     floor: Option<u32>,
-    live_run: Option<Arc<DungeonRun>>,
+    shown_run: Option<Arc<str>>,
     connection: Connection,
     busy: bool,
     error: Option<String>,
@@ -268,8 +272,10 @@ impl Controller {
             metric: Metric::Damage,
             record: Record::default(),
             scope: desktop::Scope::Dungeon,
+            live_runs: Arc::default(),
+            chosen_run: None,
             floor: None,
-            live_run: None,
+            shown_run: None,
             connection: Connection::Connecting,
             busy: false,
             error: None,
@@ -431,6 +437,13 @@ impl Controller {
             if this.persist {
                 desktop::save_meter_scope(this.scope);
             }
+            this.render_meter();
+        })));
+        meter.on_run_changed(with(Box::new(|this, id| {
+            // The last run picked is the same as following the runs: a new one is shown when it starts.
+            let last = this.live_runs.last().map(|run| run.summary.id.clone());
+            this.chosen_run = Some(Arc::<str>::from(id.as_str())).filter(|id| !id.is_empty() && Some(id) != last.as_ref());
+            this.follow_run();
             this.render_meter();
         })));
         let floor = Rc::downgrade(this);
@@ -647,12 +660,12 @@ impl Controller {
             }
             FeedEvent::Dungeons(runs) => self.journal.runs(runs),
             FeedEvent::Dungeon(run) => self.journal.run(run),
-            FeedEvent::LiveRun(run) => {
-                // A new run shows all of its floors again.
-                if run.as_ref().map(|run| &run.summary.id) != self.live_run.as_ref().map(|run| &run.summary.id) {
-                    self.floor = None;
+            FeedEvent::LiveRuns(runs) => {
+                self.live_runs = runs;
+                if self.chosen_run.as_ref().is_some_and(|id| !self.live_runs.iter().any(|run| run.summary.id == *id)) {
+                    self.chosen_run = None;
                 }
-                self.live_run = run;
+                self.follow_run();
                 self.render_meter();
             }
             FeedEvent::HistoryMessage { text, error } => self.journal.history_message(text, error),
@@ -715,7 +728,9 @@ impl Controller {
     /// run yet, the session stands in (`fallback`).
     fn scoped(&self, scope: desktop::Scope, floor: Option<u32>) -> Scoped {
         let session = Scoped { snapshot: self.record.snapshot.clone(), label: Label::Session, fallback: false };
-        let Some(run) = self.live_run.as_ref().filter(|_| scope != desktop::Scope::Session) else {
+        // The overlay's floor is the one the player is on: of the last run, whichever run the meter shows.
+        let run = if scope == desktop::Scope::Floor { self.live_runs.last() } else { self.run() };
+        let Some(run) = run.filter(|_| scope != desktop::Scope::Session) else {
             return Scoped { fallback: scope != desktop::Scope::Session, ..session };
         };
         let floor = match scope {
@@ -725,6 +740,20 @@ impl Controller {
         match floor {
             Some(floor) => Scoped { snapshot: Some(floor.totals.clone()), label: Label::Floor(floor.number), fallback: false },
             None => Scoped { snapshot: Some(run.totals.clone()), label: Label::Run(run.summary.name.clone()), fallback: false },
+        }
+    }
+
+    /// The run the meter shows: the one picked, else the last one.
+    fn run(&self) -> Option<&Arc<DungeonRun>> {
+        self.chosen_run.as_ref().and_then(|id| self.live_runs.iter().find(|run| run.summary.id == *id)).or_else(|| self.live_runs.last())
+    }
+
+    /// Another run shown (a new one started, or another one picked) shows all of its floors again.
+    fn follow_run(&mut self) {
+        let shown = self.run().map(|run| run.summary.id.clone());
+        if shown != self.shown_run {
+            self.floor = None;
+            self.shown_run = shown;
         }
     }
 
@@ -791,7 +820,23 @@ impl Controller {
         let scoped = self.scoped(self.scope, self.floor);
         let (rows, note) = self.ranking(scoped.snapshot.as_deref(), metric);
         sync(&self.bars, rows);
-        let run = self.live_run.as_ref().filter(|_| self.scope == desktop::Scope::Dungeon);
+        let run = self.run().filter(|_| self.scope == desktop::Scope::Dungeon);
+        let runs: Vec<SelectOption> = if self.scope == desktop::Scope::Dungeon && self.live_runs.len() > 1 {
+            let last = self.live_runs.len();
+            let describe = |index: usize, run: &DungeonRun| {
+                format!("#{} {} · {} · {}", index + 1, run.summary.name, duration(run.totals.elapsed_seconds), compact(language, run.totals.total_damage))
+            };
+            let current = self.live_runs.last().map(|run| format!("#{last} {}", run.summary.name)).unwrap_or_default();
+            std::iter::once(SelectOption { value: "".into(), label: format!("{} · {current}", t(language, "Current dungeon")).into(), ..Default::default() })
+                .chain(self.live_runs.iter().enumerate().rev().map(|(index, run)| SelectOption { value: run.summary.id.as_ref().into(), label: describe(index, run).into(), ..Default::default() }))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let run_index = match &self.chosen_run {
+            None => 0,
+            Some(id) => self.live_runs.iter().rev().position(|run| run.summary.id == *id).map_or(0, |position| position as i32 + 1),
+        };
         let run_damage = run.map_or(0.0, |run| run.totals.total_damage.max(1.0));
         let floors: Vec<FloorChip> = run
             .filter(|run| run.floors.len() > 1)
@@ -826,7 +871,16 @@ impl Controller {
             meter.set_total_note(note.into());
             meter.set_scope(self.scope.as_str().into());
             meter.set_floor(self.floor.map_or(0, |floor| floor as i32));
+            let options: Vec<SelectOption> = floors
+                .iter()
+                .map(|floor| SelectOption { value: floor.number.to_string().into(), label: format!("{} · {}", floor.label, floor.note).into(), ..Default::default() })
+                .collect();
+            let position = self.floor.and_then(|number| floors.iter().position(|floor| floor.number == number as i32)).map_or(-1, |position| position as i32);
+            meter.set_floor_options(ModelRc::new(VecModel::from(options)));
+            meter.set_floor_position(position);
             meter.set_floors(ModelRc::new(VecModel::from(floors)));
+            meter.set_runs(ModelRc::new(VecModel::from(runs)));
+            meter.set_run_index(run_index);
             meter.set_scope_note(scope_note.into());
             meter.set_can_control(self.connection == Connection::Connected && !self.busy);
             meter.set_copy_available(snapshot.is_some_and(|snapshot| !snapshot.members.is_empty() || !snapshot.former_members.is_empty()));

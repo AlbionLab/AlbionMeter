@@ -179,8 +179,10 @@ pub(crate) struct Engine {
     oldest_frame: Option<i64>,
     open_dungeon: Option<String>,
     open_published: u64,
-    /// The report the live run was last published from, and whether one was.
-    live_run_published: (u64, bool),
+    /// The report the live runs were last published from, how many there were, and each run as last sent to the app
+    /// (an unchanged run is not converted again).
+    live_runs_published: (u64, usize),
+    fed_runs: HashMap<String, (Arc<DungeonRunSnapshot>, Arc<feed::DungeonRun>)>,
     resolved: Option<((u64, bool), Runs)>,
     /// Each live run as the analysis last shared it and resolved: a run the analysis hands back unchanged (the same
     /// `Arc`) is not resolved again.
@@ -280,7 +282,8 @@ impl Engine {
             next_recent_mobs: Instant::now(),
             oldest_frame: None,
             open_dungeon: None,
-            live_run_published: (u64::MAX, false),
+            live_runs_published: (u64::MAX, 0),
+            fed_runs: HashMap::new(),
             open_published: 0,
             resolved: None,
             resolved_runs: HashMap::new(),
@@ -1107,7 +1110,7 @@ impl Engine {
         self.save_live_dungeons(false);
         self.publish_record(false);
         self.publish_dungeons(false);
-        self.publish_live_run();
+        self.publish_live_runs();
         self.update_lab();
     }
 
@@ -1314,22 +1317,31 @@ impl Engine {
         }
     }
 
-    fn publish_live_run(&mut self) {
-        if self.live_run_published.0 == self.report_serial {
+    fn publish_live_runs(&mut self) {
+        if self.live_runs_published.0 == self.report_serial {
             return;
         }
         let live = self.live_dungeons();
-        let current = live.iter().filter(|run| run.status != "idle").max_by_key(|run| run.started_at);
-        let shown = self.live_run_published.1;
-        self.live_run_published = (self.report_serial, current.is_some());
-        match current {
-            Some(run) => {
-                let run = Arc::new(self.names.feed_run(run));
-                self.publish(FeedEvent::LiveRun(Some(run)));
-            }
-            None if shown => self.publish(FeedEvent::LiveRun(None)),
-            None => {}
+        let mut runs: Vec<&Arc<DungeonRunSnapshot>> = live.iter().filter(|run| run.status != "idle").collect();
+        runs.sort_by_key(|run| run.started_at);
+        let published = self.live_runs_published.1;
+        self.live_runs_published = (self.report_serial, runs.len());
+        if runs.is_empty() && published == 0 {
+            return;
         }
+        let fed: Vec<Arc<feed::DungeonRun>> = runs
+            .iter()
+            .map(|run| match self.fed_runs.get(&run.id).filter(|(raw, _)| Arc::ptr_eq(raw, run)) {
+                Some((_, fed)) => fed.clone(),
+                None => {
+                    let fed = Arc::new(self.names.feed_run(run));
+                    self.fed_runs.insert(run.id.clone(), ((*run).clone(), fed.clone()));
+                    fed
+                }
+            })
+            .collect();
+        self.fed_runs.retain(|id, _| runs.iter().any(|run| run.id == *id));
+        self.publish(FeedEvent::LiveRuns(Arc::new(fed)));
     }
 
     fn open_dungeon(&mut self, id: &str) {

@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
@@ -510,7 +511,7 @@ fn the_overlay_shows_the_meter_moves_pins_copies_and_closes() {
     assert!(shell.get_overlay_visible());
     let players = ui.app.global::<MeterState>().get_bars().row_count();
     assert_eq!(overlay.get_bars().row_count(), players.min(10), "the first ten players of the meter");
-    assert!(overlay.get_heading().starts_with("DAMAGE · "));
+    assert!(overlay.get_heading().starts_with("SESSION · "), "without a dungeon run it counts the session");
     let find = |label: &str| ElementHandle::find_by_accessible_label(&overlay, label).next().unwrap_or_else(|| panic!("no overlay control labelled {label:?}"));
     // Pressing the body moves it; pinned, it stays put.
     let press = |x: f32, y: f32| {
@@ -542,6 +543,89 @@ fn the_overlay_shows_the_meter_moves_pins_copies_and_closes() {
     assert!(overlay.window().is_visible(), "the tray's menu shows it again");
 }
 
+/// A run of two floors cut from the fixture's record: the first floor has only its first player, the second only the
+/// others, so each view ranks a different leader.
+fn run(ui: &Ui, id: &str) -> Arc<DungeonRun> {
+    let record = ui.snapshot();
+    let floor = |keep: &dyn Fn(usize) -> bool| {
+        let mut snapshot = (*record).clone();
+        snapshot.members = record.members.iter().enumerate().filter(|(index, _)| keep(*index)).map(|(_, player)| player.clone()).collect();
+        snapshot.total_damage = snapshot.members.iter().map(|player| player.damage).sum();
+        Arc::new(snapshot)
+    };
+    let floors = vec![
+        DungeonFloor { id: "f1".into(), number: 1, map_id: "m1".into(), map_name: "Halls".into(), totals: floor(&|index| index == 0) },
+        DungeonFloor { id: "f2".into(), number: 2, map_id: "m2".into(), map_name: "Crypt".into(), totals: floor(&|index| index > 0) },
+    ];
+    Arc::new(DungeonRun {
+        summary: DungeonSummary {
+            id: id.into(),
+            started_at: "2026-12-04T10:00:00Z".into(),
+            name: "Expedition".into(),
+            entrance_map_name: "".into(),
+            mode: "live".into(),
+            status: "running".into(),
+            floors: 2,
+            duration: 600.0,
+            damage: record.total_damage,
+            healing: record.total_healing,
+        },
+        floors,
+        totals: record.clone(),
+    })
+}
+
+#[test]
+fn the_meter_counts_the_dungeon_run_by_default_and_one_floor_on_request() {
+    let ui = start("meter-damage", Language::En);
+    let meter = ui.app.global::<MeterState>();
+    let leader = || meter.get_bars().row_data(0).unwrap().name.to_string();
+    let session_leader = leader();
+    assert_eq!(meter.get_scope(), "dungeon");
+    assert_eq!(meter.get_scope_note(), "No dungeon yet: showing the session");
+    ui.controller.borrow_mut().handle(FeedEvent::LiveRun(Some(run(&ui, "run-1"))));
+    mock_elapsed_time(Duration::from_millis(16));
+    assert!(meter.get_scope_note().starts_with("Expedition · "));
+    assert_eq!(meter.get_floors().row_count(), 2);
+    let ranked = meter.get_bars().row_count();
+    ui.click("Floor 2");
+    assert_eq!(meter.get_floor(), 2);
+    assert_ne!(leader(), session_leader, "the second floor has not the session's leader");
+    assert_eq!(meter.get_bars().row_count(), ranked - 1);
+    // Copy follows what is shown.
+    ui.controller.borrow_mut().handle(FeedEvent::LiveRun(Some(run(&ui, "run-1"))));
+    assert_eq!(meter.get_floor(), 2, "the same run keeps its floor");
+    ui.click("All floors");
+    assert_eq!(meter.get_floor(), 0);
+    assert_eq!(leader(), session_leader);
+    ui.click("Floor 1");
+    assert_eq!(meter.get_bars().row_count(), 1);
+    ui.controller.borrow_mut().handle(FeedEvent::LiveRun(Some(run(&ui, "run-2"))));
+    assert_eq!(meter.get_floor(), 0, "a new run shows every floor");
+    ui.click("Session");
+    assert_eq!(meter.get_scope(), "session");
+    assert_eq!(meter.get_floors().row_count(), 0);
+    assert!(meter.get_scope_note().starts_with("Session · "));
+}
+
+#[test]
+fn the_overlay_counts_the_dungeon_the_current_floor_or_the_session() {
+    let ui = start("meter-damage", Language::En);
+    ui.controller.borrow_mut().handle(FeedEvent::LiveRun(Some(run(&ui, "run-1"))));
+    ui.click("Overlay");
+    let overlay = ui.controller.borrow().overlay().expect("the overlay window was made");
+    let find = |label: &str| ElementHandle::find_by_accessible_label(&overlay, label).next().unwrap_or_else(|| panic!("no overlay control labelled {label:?}"));
+    assert!(overlay.get_heading().starts_with("DUNGEON · "));
+    let ranked = overlay.get_bars().row_count();
+    find("Counting the dungeon: click for the current floor").mock_single_click(PointerEventButton::Left);
+    assert!(overlay.get_heading().starts_with("FLOOR 2 · "), "the floor the player is on");
+    assert_eq!(overlay.get_bars().row_count(), ranked - 1);
+    find("Counting the current floor: click for the session").mock_single_click(PointerEventButton::Left);
+    assert!(overlay.get_heading().starts_with("SESSION · "));
+    find("Counting the session: click for the dungeon").mock_single_click(PointerEventButton::Left);
+    assert_eq!(overlay.get_scope(), "dungeon");
+}
+
 #[test]
 fn the_overlay_switches_to_healing_on_its_own_and_its_gear_sets_how_it_looks() {
     let ui = start("meter-damage", Language::En);
@@ -550,7 +634,6 @@ fn the_overlay_switches_to_healing_on_its_own_and_its_gear_sets_how_it_looks() {
     let find = |label: &str| ElementHandle::find_by_accessible_label(&overlay, label).next().unwrap_or_else(|| panic!("no overlay control labelled {label:?}"));
     find("Show healing").mock_single_click(PointerEventButton::Left);
     assert!(overlay.get_healing());
-    assert!(overlay.get_heading().starts_with("HEALING · "));
     assert!(overlay.get_note().contains("HPS"));
     assert_eq!(ui.app.global::<MeterState>().get_metric(), "damage", "the meter keeps its own metric");
     find("Copy ranking as text").mock_single_click(PointerEventButton::Left);

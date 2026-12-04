@@ -549,6 +549,9 @@ impl MeterFeed for FakeFeed {
                 });
                 publish(FeedEvent::Capture(Arc::new(capture.clone())));
             }
+            if tick.is_multiple_of(4) && fight.status == RecordStatus::Running {
+                publish(FeedEvent::LiveRun(Some(fight.dungeon())));
+            }
             if tick.is_multiple_of(8) {
                 let run = fight.dungeon();
                 publish(FeedEvent::Dungeons(Arc::new(vec![run.summary.clone()])));

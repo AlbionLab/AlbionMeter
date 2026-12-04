@@ -298,6 +298,9 @@ pub enum FeedEvent {
     Update(UpdateState),
     Dungeons(Arc<Vec<DungeonSummary>>),
     Dungeon(Arc<DungeonRun>),
+    /// The dungeon run of this capture the player is in, or the last one, for the meter's dungeon and floor views;
+    /// `None` until a run starts. Sent once a second while it changes.
+    LiveRun(Option<Arc<DungeonRun>>),
     /// A record command answered: `None` on success, or the error to show in the banner.
     CommandDone(Option<String>),
     /// A capture command answered.

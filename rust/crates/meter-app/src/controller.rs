@@ -20,7 +20,7 @@ use crate::merge::Record;
 use crate::ranking::{Metric, contributions, player_names, ranking_text};
 use crate::ranking_image;
 use crate::tray::{self, Tray};
-use crate::{AppWindow, OverlayLabels, OverlayLook, OverlayWindow, JournalState, BarRow, CaptureState, CatalogRow, CatalogState, DiagRow, LabState, MeterState, MobRow, SelectOption, Shell, T};
+use crate::{AppWindow, FloorChip, OverlayLabels, OverlayLook, OverlayWindow, JournalState, BarRow, CaptureState, CatalogRow, CatalogState, DiagRow, LabState, MeterState, MobRow, SelectOption, Shell, T};
 
 /// The second click of a double click on a record control is dropped (the browser's `event.detail > 1`).
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
@@ -182,6 +182,11 @@ pub struct Controller {
     language: Rc<Cell<Language>>,
     metric: Metric,
     record: Record,
+    /// What the meter counts (the dungeon run by default, so a player who just joined is not compared with a whole
+    /// session), the floor picked in the run (`None`: every floor), and the run the player is in or last was in.
+    scope: desktop::Scope,
+    floor: Option<u32>,
+    live_run: Option<Arc<DungeonRun>>,
     connection: Connection,
     busy: bool,
     error: Option<String>,
@@ -262,6 +267,9 @@ impl Controller {
             language: Rc::new(Cell::new(language)),
             metric: Metric::Damage,
             record: Record::default(),
+            scope: desktop::Scope::Dungeon,
+            floor: None,
+            live_run: None,
             connection: Connection::Connecting,
             busy: false,
             error: None,
@@ -417,6 +425,22 @@ impl Controller {
             this.render_meter();
         })));
         meter.on_copy(with(Box::new(|this, format| this.copy(&format))));
+        meter.on_scope_changed(with(Box::new(|this, scope| {
+            this.scope = desktop::Scope::parse(&scope);
+            this.floor = None;
+            if this.persist {
+                desktop::save_meter_scope(this.scope);
+            }
+            this.render_meter();
+        })));
+        let floor = Rc::downgrade(this);
+        meter.on_floor_changed(move |number| {
+            if let Some(this) = floor.upgrade() {
+                let mut this = this.borrow_mut();
+                this.floor = u32::try_from(number).ok().filter(|&number| number > 0);
+                this.render_meter();
+            }
+        });
 
         let lab = app.global::<LabState>();
         // A double click would ask for two pairing codes and open the approval page twice.
@@ -623,6 +647,14 @@ impl Controller {
             }
             FeedEvent::Dungeons(runs) => self.journal.runs(runs),
             FeedEvent::Dungeon(run) => self.journal.run(run),
+            FeedEvent::LiveRun(run) => {
+                // A new run shows all of its floors again.
+                if run.as_ref().map(|run| &run.summary.id) != self.live_run.as_ref().map(|run| &run.summary.id) {
+                    self.floor = None;
+                }
+                self.live_run = run;
+                self.render_meter();
+            }
             FeedEvent::HistoryMessage { text, error } => self.journal.history_message(text, error),
             FeedEvent::Icon(id, path) => {
                 self.icon_paths.insert(id.clone(), path.clone());
@@ -679,11 +711,38 @@ impl Controller {
         });
     }
 
-    /// The ranking of one metric, as the meter and the overlay show it: its rows and the party's total under them.
-    fn ranking(&self, metric: Metric) -> (Vec<BarRow>, String) {
+    /// What a ranking counts: the session, the run (or one of its floors), or the floor the player is on. Without a
+    /// run yet, the session stands in (`fallback`).
+    fn scoped(&self, scope: desktop::Scope, floor: Option<u32>) -> Scoped {
+        let session = Scoped { snapshot: self.record.snapshot.clone(), label: Label::Session, fallback: false };
+        let Some(run) = self.live_run.as_ref().filter(|_| scope != desktop::Scope::Session) else {
+            return Scoped { fallback: scope != desktop::Scope::Session, ..session };
+        };
+        let floor = match scope {
+            desktop::Scope::Floor => run.floors.last(),
+            _ => floor.and_then(|number| run.floors.iter().find(|floor| floor.number == number)),
+        };
+        match floor {
+            Some(floor) => Scoped { snapshot: Some(floor.totals.clone()), label: Label::Floor(floor.number), fallback: false },
+            None => Scoped { snapshot: Some(run.totals.clone()), label: Label::Run(run.summary.name.clone()), fallback: false },
+        }
+    }
+
+    fn label(&self, label: &Label) -> String {
         let language = self.language();
-        let snapshot = self.record.snapshot.as_deref();
-        let live = snapshot.is_some_and(|snapshot| &*snapshot.mode == "live");
+        match label {
+            Label::Session => t(language, "Session").into(),
+            Label::Run(name) if !name.is_empty() => name.to_string(),
+            Label::Run(_) => t(language, "Dungeon").into(),
+            Label::Floor(number) => tf(language, "Floor {n}", &[("n", &number.to_string())]),
+        }
+    }
+
+    /// The ranking of one metric, as the meter and the overlay show it: its rows and the party's total under them.
+    fn ranking(&self, snapshot: Option<&Snapshot>, metric: Metric) -> (Vec<BarRow>, String) {
+        let language = self.language();
+        // A run is live when the record it is part of is.
+        let live = self.record.snapshot.as_deref().is_some_and(|snapshot| &*snapshot.mode == "live");
         let elapsed = snapshot.filter(|_| live).map_or(0.0, |snapshot| snapshot.elapsed_seconds);
         let total = snapshot.map_or(0.0, |snapshot| match metric {
             Metric::Damage => snapshot.total_damage,
@@ -724,12 +783,36 @@ impl Controller {
     }
 
     fn render_meter(&self) {
+        let language = self.language();
         let metric = self.metric;
         let snapshot = self.record.snapshot.as_deref();
         let live = snapshot.is_some_and(|snapshot| &*snapshot.mode == "live");
         let elapsed = snapshot.filter(|_| live).map_or(0.0, |snapshot| snapshot.elapsed_seconds);
-        let (rows, note) = self.ranking(metric);
+        let scoped = self.scoped(self.scope, self.floor);
+        let (rows, note) = self.ranking(scoped.snapshot.as_deref(), metric);
         sync(&self.bars, rows);
+        let run = self.live_run.as_ref().filter(|_| self.scope == desktop::Scope::Dungeon);
+        let run_damage = run.map_or(0.0, |run| run.totals.total_damage.max(1.0));
+        let floors: Vec<FloorChip> = run
+            .filter(|run| run.floors.len() > 1)
+            .map(|run| {
+                run.floors
+                    .iter()
+                    .map(|floor| FloorChip {
+                        number: floor.number as i32,
+                        label: tf(language, "Floor {n}", &[("n", &floor.number.to_string())]).into(),
+                        note: format!("{} · {}", duration(floor.totals.elapsed_seconds), compact(language, floor.totals.total_damage)).into(),
+                        share: (floor.totals.total_damage / run_damage).clamp(0.0, 1.0) as f32,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let scope_note = if scoped.fallback {
+            t(language, "No dungeon yet: showing the session").to_owned()
+        } else {
+            let span = scoped.snapshot.as_deref().map_or(0.0, |snapshot| snapshot.elapsed_seconds);
+            format!("{} · {}", self.label(&scoped.label), duration(span))
+        };
         // Icons the cache has not delivered yet are asked for once.
         for id in snapshot.iter().flat_map(|snapshot| &snapshot.members).filter(|player| player.membership != Membership::Unconfirmed || player.damage + player.healing > 0.0).filter_map(|player| player.weapon_id.as_ref()) {
             if !self.icons.contains_key(id) && self.requested.borrow_mut().insert(id.clone()) {
@@ -741,6 +824,10 @@ impl Controller {
             meter.set_clock(duration(elapsed).into());
             meter.set_metric(metric.name().into());
             meter.set_total_note(note.into());
+            meter.set_scope(self.scope.as_str().into());
+            meter.set_floor(self.floor.map_or(0, |floor| floor as i32));
+            meter.set_floors(ModelRc::new(VecModel::from(floors)));
+            meter.set_scope_note(scope_note.into());
             meter.set_can_control(self.connection == Connection::Connected && !self.busy);
             meter.set_copy_available(snapshot.is_some_and(|snapshot| !snapshot.members.is_empty() || !snapshot.former_members.is_empty()));
             app.global::<Shell>().set_record_status(self.status().as_str().into());
@@ -871,7 +958,7 @@ impl Controller {
     }
 
     fn copy(&mut self, format: &str) {
-        let Some(snapshot) = self.record.snapshot.clone() else { return };
+        let Some(snapshot) = self.scoped(self.scope, self.floor).snapshot else { return };
         self.copy_ranking(snapshot, self.metric, format, CopyTarget::Meter);
     }
 
@@ -1289,6 +1376,7 @@ impl Controller {
         self.overlay_position.set(saved.position);
         self.overlay_size.set(saved.size);
         self.overlay_look = desktop::overlay_look();
+        self.scope = desktop::meter_scope();
         self.render_background();
         if saved.visible {
             self.show_overlay(true);
@@ -1456,8 +1544,17 @@ impl Controller {
             this.render_overlay();
             this.save_overlay_look();
         }));
+        overlay.on_toggle_scope(callback(|this| {
+            this.overlay_look.scope = match this.overlay_look.scope {
+                desktop::Scope::Dungeon => desktop::Scope::Floor,
+                desktop::Scope::Floor => desktop::Scope::Session,
+                desktop::Scope::Session => desktop::Scope::Dungeon,
+            };
+            this.render_overlay();
+            this.save_overlay_look();
+        }));
         overlay.on_reset_look(callback(|this| {
-            this.overlay_look = desktop::OverlayLook { healing: this.overlay_look.healing, ..Default::default() };
+            this.overlay_look = desktop::OverlayLook { healing: this.overlay_look.healing, scope: this.overlay_look.scope, ..Default::default() };
             this.render_overlay();
             this.save_overlay_look();
         }));
@@ -1465,8 +1562,8 @@ impl Controller {
         overlay.on_look_changed(move |look| {
             if let Some(this) = this.upgrade() {
                 let mut this = this.borrow_mut();
-                let healing = this.overlay_look.healing;
-                this.overlay_look = desktop::OverlayLook { healing, background: look.background, bars: look.bars, texts: look.texts, font: look.font }.clamped();
+                let (healing, scope) = (this.overlay_look.healing, this.overlay_look.scope);
+                this.overlay_look = desktop::OverlayLook { healing, scope, background: look.background, bars: look.bars, texts: look.texts, font: look.font }.clamped();
                 this.save_overlay_look();
             }
         });
@@ -1541,7 +1638,7 @@ impl Controller {
 
     /// The ranking as text, as Copy → Ranking as text does; the button shows a check for a moment.
     fn overlay_copy(&mut self) {
-        let Some(snapshot) = self.record.snapshot.clone() else { return };
+        let Some(snapshot) = self.scoped(self.overlay_look.scope, None).snapshot else { return };
         let metric = self.overlay_metric();
         if contributions(&snapshot, metric).is_empty() {
             return;
@@ -1590,11 +1687,18 @@ impl Controller {
     fn fill_overlay(&self, overlay: &OverlayWindow) {
         let language = self.language();
         let metric = self.overlay_metric();
-        let (rows, note) = self.ranking(metric);
+        let scoped = self.scoped(self.overlay_look.scope, None);
+        let (rows, note) = self.ranking(scoped.snapshot.as_deref(), metric);
         sync(&self.overlay_bars, rows);
-        let clock = self.with_meter(|meter| meter.get_clock());
-        let name = t(language, if metric == Metric::Healing { "Healing" } else { "Damage" });
-        overlay.set_heading(format!("{} · {}", name.to_uppercase(), clock).into());
+        let clock = duration(scoped.snapshot.as_deref().map_or(0.0, |snapshot| snapshot.elapsed_seconds));
+        // The metric is on its own button: the heading says what is counted, and for how long.
+        let label = match &scoped.label {
+            _ if scoped.fallback => t(language, "Session").to_owned(),
+            Label::Run(_) => t(language, "Dungeon").to_owned(),
+            other => self.label(other),
+        };
+        overlay.set_heading(format!("{} · {}", label.to_uppercase(), clock).into());
+        overlay.set_scope(self.overlay_look.scope.as_str().into());
         overlay.set_note(note.into());
         overlay.set_empty(t(language, "No fight yet").into());
         overlay.set_pinned(self.overlay_pinned);
@@ -1612,8 +1716,17 @@ impl Controller {
             texts: t(language, "Texts").into(),
             font: t(language, "Font").into(),
             reset: t(language, "Reset to default").into(),
+            scope: t(
+                language,
+                match self.overlay_look.scope {
+                    desktop::Scope::Dungeon => "Counting the dungeon: click for the current floor",
+                    desktop::Scope::Floor => "Counting the current floor: click for the session",
+                    desktop::Scope::Session => "Counting the session: click for the dungeon",
+                },
+            )
+            .into(),
         });
-        overlay.set_can_copy(self.record.snapshot.as_ref().is_some_and(|snapshot| !contributions(snapshot, metric).is_empty()));
+        overlay.set_can_copy(scoped.snapshot.as_ref().is_some_and(|snapshot| !contributions(snapshot, metric).is_empty()));
         overlay.set_pin_label(t(language, if self.overlay_pinned { "Unlock position" } else { "Lock in place" }).into());
         overlay.set_copy_label(t(language, "Copy ranking as text").into());
         overlay.set_close_label(t(language, "Close overlay").into());
@@ -1622,10 +1735,6 @@ impl Controller {
     #[cfg(test)]
     pub fn overlay(&self) -> Option<OverlayWindow> {
         self.overlay.as_ref().map(ComponentHandle::clone_strong)
-    }
-
-    fn with_meter<R: Default>(&self, read: impl FnOnce(&MeterState) -> R) -> R {
-        self.app.upgrade().map(|app| read(&app.global::<MeterState>())).unwrap_or_default()
     }
 
     pub fn commands(&self) -> &Sender<Command> {
@@ -1662,6 +1771,19 @@ impl Controller {
             }
         });
     }
+}
+
+/// What a ranking shows (see [`Controller::scoped`]).
+enum Label {
+    Session,
+    Run(Arc<str>),
+    Floor(u32),
+}
+
+struct Scoped {
+    snapshot: Option<Arc<Snapshot>>,
+    label: Label,
+    fallback: bool,
 }
 
 #[cfg(test)]

@@ -77,11 +77,25 @@ export global Shell {
     callback open-url(string);
 }
 
+// A floor of the dungeon run, for the meter's floor filter.
+export struct FloorChip {
+    number: int,
+    label: string,
+    note: string,
+    share: float,
+}
+
 export global MeterState {
     in property <string> clock: "00:00";
     in-out property <string> metric: "damage";
     in property <[BarRow]> bars;
     in property <string> total-note;
+    // What the ranking counts: "dungeon" (the run the player is in, by default) or "session"; in a run, one floor
+    // (`floor`, 0 for every floor) of `floors` (listed only when the run has more than one).
+    in property <string> scope: "dungeon";
+    in property <int> floor;
+    in property <[FloorChip]> floors;
+    in property <string> scope-note;
     in property <bool> can-control;
     // "", reset, end, disconnect
     in-out property <string> confirm;
@@ -98,6 +112,8 @@ export global MeterState {
     callback control(string);
     callback confirmed(string);
     callback metric-changed(string);
+    callback scope-changed(string);
+    callback floor-changed(int);
     // image | text | names
     callback copy(string);
 }

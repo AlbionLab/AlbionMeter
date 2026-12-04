@@ -23,6 +23,7 @@ fn replaces(waiting: &FeedEvent, next: &FeedEvent) -> bool {
         | (FeedEvent::Lab(_), FeedEvent::Lab(_))
         | (FeedEvent::Devices(_), FeedEvent::Devices(_))
         | (FeedEvent::Dungeons(_), FeedEvent::Dungeons(_))
+        | (FeedEvent::LiveRun(_), FeedEvent::LiveRun(_))
         | (FeedEvent::RecentMobs(_), FeedEvent::RecentMobs(_)) => true,
         (FeedEvent::Dungeon(waiting), FeedEvent::Dungeon(next)) => waiting.summary.id == next.summary.id,
         _ => false,

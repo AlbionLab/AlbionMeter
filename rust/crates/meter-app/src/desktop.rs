@@ -121,11 +121,49 @@ pub fn save_overlay(overlay: &Overlay) {
     save_settings(&[("overlay", value.into())]);
 }
 
+/// What a ranking counts: the whole session, the dungeon run the player is in (every floor, or one), or only the floor
+/// they are on (the overlay's choice, which follows them from floor to floor).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scope {
+    Session,
+    #[default]
+    Dungeon,
+    Floor,
+}
+
+impl Scope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Scope::Session => "session",
+            Scope::Dungeon => "dungeon",
+            Scope::Floor => "floor",
+        }
+    }
+
+    pub fn parse(text: &str) -> Self {
+        match text {
+            "session" => Scope::Session,
+            "floor" => Scope::Floor,
+            _ => Scope::Dungeon,
+        }
+    }
+}
+
+/// The meter's choice between the session and the dungeon run (its floor is chosen per run and not kept).
+pub fn meter_scope() -> Scope {
+    setting("meterScope").and_then(|value| value.as_str().map(Scope::parse)).filter(|scope| *scope != Scope::Floor).unwrap_or_default()
+}
+
+pub fn save_meter_scope(scope: Scope) {
+    save_settings(&[("meterScope", scope.as_str().into())]);
+}
+
 /// How the overlay looks, set from its gear: the metric it ranks (its own, apart from the meter's), the opacity of its
 /// background, of the bars and of the texts on them (0–1), and the size of those texts (px).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OverlayLook {
     pub healing: bool,
+    pub scope: Scope,
     pub background: f32,
     pub bars: f32,
     pub texts: f32,
@@ -134,7 +172,7 @@ pub struct OverlayLook {
 
 impl Default for OverlayLook {
     fn default() -> Self {
-        Self { healing: false, background: 0.88, bars: 0.16, texts: 1.0, font: 12.0 }
+        Self { healing: false, scope: Scope::Dungeon, background: 0.88, bars: 0.16, texts: 1.0, font: 12.0 }
     }
 }
 
@@ -153,6 +191,7 @@ pub fn overlay_look() -> OverlayLook {
     let number = |key: &str, default: f32| saved.get(key).and_then(|value| value.as_f64()).map_or(default, |value| value as f32);
     OverlayLook {
         healing: saved.get("metric").and_then(|value| value.as_str()) == Some("healing"),
+        scope: saved.get("scope").and_then(|value| value.as_str()).map_or_else(Scope::default, Scope::parse),
         background: number("background", defaults.background),
         bars: number("bars", defaults.bars),
         texts: number("texts", defaults.texts),
@@ -165,6 +204,7 @@ pub fn save_overlay_look(look: &OverlayLook) {
     let round = |value: f32| ((value as f64) * 100.0).round() / 100.0;
     let value = serde_json::json!({
         "metric": if look.healing { "healing" } else { "damage" },
+        "scope": look.scope.as_str(),
         "background": round(look.background),
         "bars": round(look.bars),
         "texts": round(look.texts),

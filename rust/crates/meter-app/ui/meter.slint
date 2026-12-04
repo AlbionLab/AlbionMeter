@@ -525,6 +525,75 @@ component Bar inherits Rectangle {
     }
 }
 
+// A floor of the run in the meter's floor filter: its name, time and damage, and a line under it as long as its share
+// of the run's damage (as the floors of a run on AlbionLab).
+component FloorButton {
+    in property <string> label;
+    in property <string> note;
+    in property <float> share: -1;
+    in property <bool> active;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: label;
+    accessible-checked: active;
+    accessible-action-default => { clicked(); }
+    height: 30px;
+    width: content.preferred-width + 24px;
+    Rectangle {
+        border-radius: 15px;
+        border-width: 1px;
+        border-color: active ? Theme.accent : touch.has-hover ? Theme.border-hover : Theme.border;
+        background: active ? Theme.accent : touch.has-hover ? Theme.hover : Theme.surface-2;
+    }
+    content := HorizontalLayout {
+        x: 12px;
+        width: self.preferred-width;
+        spacing: 6px;
+        Text { text: label; color: active ? Theme.accent-ink : Theme.text; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+        if note != "": Text { text: note; color: active ? Theme.accent-ink.with-alpha(0.7) : Theme.muted; font-family: Theme.mono; font-size: 11px; vertical-alignment: center; }
+        if share >= 0: Text { text: round(share * 100) + "%"; color: active ? Theme.accent-ink : Theme.accent; font-family: Theme.mono; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+    }
+    if share >= 0: Rectangle {
+        x: 14px;
+        y: parent.height - 4px;
+        width: (parent.width - 28px) * share;
+        height: 2px;
+        border-radius: 1px;
+        background: active ? Theme.accent-ink.with-alpha(0.45) : Theme.accent;
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Under the ranking's heading: what it counts (the run and its time, or the session) and, in a run of several floors,
+// one floor or all of them.
+component ScopeBar {
+    min-height: row.preferred-height + 1px;
+    row := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 8px;
+        alignment: start;
+        Icon { d: Icons.layers; size: 14px; color: Theme.muted; y: (parent.height - 14px) / 2; }
+        Text { text: MeterState.scope-note; color: Theme.text-2; font-size: 12px; vertical-alignment: center; }
+        if MeterState.floors.length > 0: Rectangle { width: 1px; height: 18px; y: (parent.height - 18px) / 2; background: Theme.border; }
+        if MeterState.floors.length > 0: FloorButton {
+            label: T.s("All floors");
+            active: MeterState.floor == 0;
+            clicked => { MeterState.floor-changed(0); }
+        }
+        for floor in MeterState.floors: FloorButton {
+            label: floor.label;
+            note: floor.note;
+            share: floor.share;
+            active: MeterState.floor == floor.number;
+            clicked => { MeterState.floor-changed(floor.number); }
+        }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+}
+
 component BarsPanel inherits Panel {
     private property <bool> damage: MeterState.metric == "damage";
     private property <string> toast: MeterState.copy-error != "" ? MeterState.copy-error
@@ -537,6 +606,10 @@ component BarsPanel inherits Panel {
         PanelHeading {
             title: T.s(damage ? "Damage" : "Healing");
             note: MeterState.total-note;
+            Segmented {
+                SegButton { text: T.s("Dungeon"); active: MeterState.scope == "dungeon"; clicked => { MeterState.scope-changed("dungeon"); } }
+                SegButton { text: T.s("Session"); active: MeterState.scope == "session"; clicked => { MeterState.scope-changed("session"); } }
+            }
             Segmented {
                 SegButton { text: T.s("Damage"); active: damage; clicked => { MeterState.metric-changed("damage"); } }
                 SegButton { text: T.s("Healing"); active: !damage; clicked => { MeterState.metric-changed("healing"); } }
@@ -559,6 +632,7 @@ component BarsPanel inherits Panel {
                 copy(format) => { MeterState.copy(format); }
             }
         }
+        ScopeBar { }
         // Recording without a fight yet says whether the game's traffic reaches the meter, the first thing to check.
         if MeterState.bars.length == 0: VerticalLayout {
             padding-top: 22px;

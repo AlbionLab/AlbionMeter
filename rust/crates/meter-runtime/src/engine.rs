@@ -179,6 +179,8 @@ pub(crate) struct Engine {
     oldest_frame: Option<i64>,
     open_dungeon: Option<String>,
     open_published: u64,
+    /// The report the live run was last published from, and whether one was.
+    live_run_published: (u64, bool),
     resolved: Option<((u64, bool), Runs)>,
     /// Each live run as the analysis last shared it and resolved: a run the analysis hands back unchanged (the same
     /// `Arc`) is not resolved again.
@@ -278,6 +280,7 @@ impl Engine {
             next_recent_mobs: Instant::now(),
             oldest_frame: None,
             open_dungeon: None,
+            live_run_published: (u64::MAX, false),
             open_published: 0,
             resolved: None,
             resolved_runs: HashMap::new(),
@@ -1104,6 +1107,7 @@ impl Engine {
         self.save_live_dungeons(false);
         self.publish_record(false);
         self.publish_dungeons(false);
+        self.publish_live_run();
         self.update_lab();
     }
 
@@ -1307,6 +1311,24 @@ impl Engine {
         {
             self.open_published = self.report_serial;
             self.publish(FeedEvent::Dungeon(Arc::new(self.names.feed_run(run))));
+        }
+    }
+
+    fn publish_live_run(&mut self) {
+        if self.live_run_published.0 == self.report_serial {
+            return;
+        }
+        let live = self.live_dungeons();
+        let current = live.iter().filter(|run| run.status != "idle").max_by_key(|run| run.started_at);
+        let shown = self.live_run_published.1;
+        self.live_run_published = (self.report_serial, current.is_some());
+        match current {
+            Some(run) => {
+                let run = Arc::new(self.names.feed_run(run));
+                self.publish(FeedEvent::LiveRun(Some(run)));
+            }
+            None if shown => self.publish(FeedEvent::LiveRun(None)),
+            None => {}
         }
     }
 

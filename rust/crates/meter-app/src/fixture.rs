@@ -478,7 +478,12 @@ pub fn screen(path: &Path, name: &str) -> Result<Screen, String> {
             events.push(FeedEvent::Dungeons(Arc::new(runs.iter().map(summary).collect())));
         }
         if let Some(run) = root.get("dungeon").filter(|value| value.is_object()).and_then(|value| dungeon(value, &lookup)) {
-            events.push(FeedEvent::Dungeon(Arc::new(run)));
+            let run = Arc::new(run);
+            // The run as the one being recorded, for the meter's dungeon and floor views.
+            if root.get("ui").and_then(|ui| ui.get("liveRun")).and_then(Value::as_bool) == Some(true) {
+                events.push(FeedEvent::LiveRun(Some(run.clone())));
+            }
+            events.push(FeedEvent::Dungeon(run));
         }
         if let Some(error) = text(&root, "commandError") {
             events.push(FeedEvent::CommandDone(Some(error)));

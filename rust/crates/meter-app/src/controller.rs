@@ -1414,7 +1414,9 @@ impl Controller {
         });
     }
 
-    /// The settings of the installed meter: background mode, the tray's hint, and the overlay as it was left.
+    /// The settings of the installed meter: background mode, the tray's hint, and the overlay's place, size and look as
+    /// they were left. The overlay itself always starts closed: it opens only when the player asks for it, never on its
+    /// own when the meter starts.
     pub fn restore_desktop(&mut self) {
         self.background = desktop::background();
         self.background_hint_shown = desktop::background_hint_shown();
@@ -1425,9 +1427,6 @@ impl Controller {
         self.overlay_look = desktop::overlay_look();
         self.scope = desktop::meter_scope();
         self.render_background();
-        if saved.visible {
-            self.show_overlay(true);
-        }
     }
 
     fn render_background(&self) {

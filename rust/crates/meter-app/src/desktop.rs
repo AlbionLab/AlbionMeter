@@ -93,7 +93,7 @@ pub fn save_background_hint_shown() {
     save_settings(&[("backgroundHintShown", true.into())]);
 }
 
-/// The floating overlay: whether it was open, where and how big (physical pixels, unset until it was moved or resized)
+/// The floating overlay: whether it was open (kept for the settings file, never acted on: it starts closed), where and how big (physical pixels, unset until it was moved or resized)
 /// and whether it is locked in place.
 pub struct Overlay {
     pub visible: bool,

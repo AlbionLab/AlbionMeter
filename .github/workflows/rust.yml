@@ -60,7 +60,7 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           curl -sSfL "$NPCAP_SDK" -o "$RUNNER_TEMP/npcap-sdk.zip"
-          unzip -q "$RUNNER_TEMP/npcap-sdk.zip" -d "$RUNNER_TEMP/npcap-sdk"
+          7z x -y -bd "$RUNNER_TEMP/npcap-sdk.zip" -o"$RUNNER_TEMP/npcap-sdk" > /dev/null
           echo "LIBPCAP_LIBDIR=$RUNNER_TEMP\\npcap-sdk\\Lib\\x64" >> "$GITHUB_ENV"
       - name: Clippy
         run: scripts/ci-run.sh cargo clippy --workspace --all-targets -- -D warnings
@@ -163,7 +163,7 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           curl -sSfL "$NPCAP_SDK" -o "$RUNNER_TEMP/npcap-sdk.zip"
-          unzip -q "$RUNNER_TEMP/npcap-sdk.zip" -d "$RUNNER_TEMP/npcap-sdk"
+          7z x -y -bd "$RUNNER_TEMP/npcap-sdk.zip" -o"$RUNNER_TEMP/npcap-sdk" > /dev/null
           echo "LIBPCAP_LIBDIR=$RUNNER_TEMP\\npcap-sdk\\Lib\\x64" >> "$GITHUB_ENV"
       - name: Release build
         id: release

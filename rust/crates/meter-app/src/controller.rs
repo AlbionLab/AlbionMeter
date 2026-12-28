@@ -777,8 +777,27 @@ impl Controller {
             Metric::Damage => snapshot.total_damage,
             Metric::Healing => snapshot.total_healing,
         });
-        let mut players: Vec<&Player> =
+        let listed: Vec<&Player> =
             snapshot.map(|snapshot| snapshot.members.iter().filter(|player| player.membership != Membership::Unconfirmed || player.damage + player.healing > 0.0).collect()).unwrap_or_default();
+        // Party members the meter saw before it could name them (it started after the party was loaded in the zone)
+        // are the same people as the named players, so they are one row of what could not be attributed, not one
+        // player per game object; the record keeps them apart for identifying them later.
+        let (unnamed, mut players): (Vec<&Player>, Vec<&Player>) = listed.into_iter().partition(|player| player.id.starts_with("unidentified:"));
+        let folded = (!unnamed.is_empty()).then(|| Player {
+            id: "unidentified".into(),
+            name: format!("{} ({})", t(language, "Unidentified players"), unnamed.len()).into(),
+            weapon: "Weapon not observed".into(),
+            weapon_family: "unknown".into(),
+            color: "#808a9b".into(),
+            damage: unnamed.iter().map(|player| player.damage).sum(),
+            healing: unnamed.iter().map(|player| player.healing).sum(),
+            encounter_dps: unnamed.iter().map(|player| player.encounter_dps).sum(),
+            encounter_hps: unnamed.iter().map(|player| player.encounter_hps).sum(),
+            damage_share: unnamed.iter().map(|player| player.damage_share).sum(),
+            healing_share: unnamed.iter().map(|player| player.healing_share).sum(),
+            ..Default::default()
+        });
+        players.extend(folded.as_ref());
         players.sort_by(|a, b| metric.of(b).total_cmp(&metric.of(a)));
         let top = players.first().map_or(0.0, |player| metric.of(player));
         let rows = players

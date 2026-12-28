@@ -347,6 +347,7 @@ pub(crate) const PT: &[(&str, &str)] = &[
     ("Transport messages", "Mensagens de transporte"),
     ("Unarmed", "Desarmado"),
     ("Unavailable", "Indisponível"),
+    ("Unidentified players", "Jogadores não identificados"),
     ("Unknown", "Desconhecida"),
     ("Unknown mob {index}", "Mob desconhecido {index}"),
     ("Unknown visibility.", "Visibilidade desconhecida."),
